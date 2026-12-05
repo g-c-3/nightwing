@@ -1,0 +1,131 @@
+# Manual cleanup of old workflow runs and old releases.
+#
+# Keeps the newest N workflow runs (default 3) and the newest N releases
+# (default 3), and deletes everything older. Runs only on manual dispatch
+# from the Actions tab. Uses only the preinstalled GitHub CLI (`gh`), so no
+# third-party actions are needed.
+#
+# Safety:
+#   * dry_run defaults to true: the first run only LISTS what would be
+#     deleted. Re-run with dry_run set to false to actually delete.
+#   * Runs that are queued or in progress, and this cleanup run itself, are
+#     never deleted.
+#   * Git tags are kept by default; set delete_tags to true to remove the
+#     tag of each deleted release as well.
+name: cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep_runs:
+        description: "Number of newest workflow runs to keep"
+        required: true
+        default: "3"
+      keep_releases:
+        description: "Number of newest releases to keep"
+        required: true
+        default: "3"
+      delete_tags:
+        description: "Also delete the git tag of each deleted release"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Only list what would be deleted (untick to delete for real)"
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      KEEP_RUNS: ${{ inputs.keep_runs }}
+      KEEP_RELEASES: ${{ inputs.keep_releases }}
+      DELETE_TAGS: ${{ inputs.delete_tags }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      THIS_RUN: ${{ github.run_id }}
+    steps:
+      - name: Validate inputs
+        run: |
+          for v in "$KEEP_RUNS" "$KEEP_RELEASES"; do
+            case "$v" in
+              ''|*[!0-9]*) echo "::error::keep values must be non-negative integers"; exit 1 ;;
+            esac
+          done
+          echo "keep_runs=$KEEP_RUNS keep_releases=$KEEP_RELEASES delete_tags=$DELETE_TAGS dry_run=$DRY_RUN"
+
+      - name: Delete old workflow runs
+        run: |
+          set -u
+          # id, status, created_at for every run, newest first.
+          gh api --paginate "repos/$REPO/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | [.id, .status, .created_at] | @tsv' \
+            | sort -t$'\t' -k3,3r > runs.tsv
+          total=$(wc -l < runs.tsv)
+          echo "Found $total workflow runs; keeping the newest $KEEP_RUNS."
+
+          # Everything after the newest N is a candidate.
+          tail -n +"$((KEEP_RUNS + 1))" runs.tsv > old_runs.tsv
+          deleted=0; skipped=0
+          while IFS=$'\t' read -r id status created; do
+            if [ "$id" = "$THIS_RUN" ] || [ "$status" != "completed" ]; then
+              echo "skip  $id ($status, $created)"
+              skipped=$((skipped + 1))
+              continue
+            fi
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "would delete run $id ($created)"
+            else
+              if gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null; then
+                echo "deleted run $id ($created)"
+              else
+                echo "::warning::could not delete run $id"
+                continue
+              fi
+            fi
+            deleted=$((deleted + 1))
+          done < old_runs.tsv
+          echo "Runs: $deleted $( [ "$DRY_RUN" = "true" ] && echo 'would be deleted' || echo 'deleted' ), $skipped skipped."
+
+      - name: Delete old releases
+        run: |
+          set -u
+          # tag and creation time for every release (drafts included), newest first.
+          gh api --paginate "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | [.tag_name, .created_at] | @tsv' \
+            | sort -t$'\t' -k2,2r > releases.tsv
+          total=$(wc -l < releases.tsv)
+          echo "Found $total releases; keeping the newest $KEEP_RELEASES."
+
+          tail -n +"$((KEEP_RELEASES + 1))" releases.tsv > old_releases.tsv
+          flags="--yes"
+          [ "$DELETE_TAGS" = "true" ] && flags="$flags --cleanup-tag"
+          deleted=0
+          while IFS=$'\t' read -r tag created; do
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "would delete release $tag ($created)"
+            else
+              # shellcheck disable=SC2086
+              if gh release delete "$tag" --repo "$REPO" $flags; then
+                echo "deleted release $tag ($created)"
+              else
+                echo "::warning::could not delete release $tag"
+                continue
+              fi
+            fi
+            deleted=$((deleted + 1))
+          done < old_releases.tsv
+          echo "Releases: $deleted $( [ "$DRY_RUN" = "true" ] && echo 'would be deleted' || echo 'deleted' )."

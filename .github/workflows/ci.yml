@@ -1,0 +1,1790 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      # Selects which of the two manually-triggered pipelines below
+      # (`tuning-pipeline`, `pgo-build`) actually runs. Without this,
+      # both jobs share the same `if: github.event_name ==
+      # 'workflow_dispatch'` condition and a single "Run workflow" click
+      # would kick off BOTH every time -- a real gap noticed only after
+      # this workflow was already written (see docs/DECISIONS.md), not
+      # something intentional about the original two-job design. `type:
+      # choice` renders as a dropdown in GitHub's own "Run workflow" UI
+      # (web and mobile browser alike), so picking the wrong one isn't
+      # possible the way a free-text field would allow.
+      pipeline:
+        description: "Which manually-triggered pipeline to run"
+        required: true
+        type: choice
+        options:
+          - tuning
+          - pgo
+          - sprt
+          - uci-match
+          - spsa
+          - thread-scaling
+        default: tuning
+      selfplay_games:
+        description: "nightwing_selfplay: number of self-play games to generate training data from"
+        required: false
+        default: "5000"
+      selfplay_search_depth:
+        description: "nightwing_selfplay/nightwing_match: fixed search depth used for every move (shared by both tools so training/eval and the strength-comparison match use the same search strength)"
+        required: false
+        # Was 4; raised to 6 in Session 152 (docs/DECISIONS.md, 2026-09-29
+        # (3)) after Sessions 144-151 traced the mobility/space eval
+        # terms' MG-side sign flip to depth-4 self-play specifically —
+        # SelfPlayConfig::search_depth's own compiled-in default
+        # (src/tuner/selfplay.h) moved to 6 for the same reason, and this
+        # manually-triggered pipeline's default is kept in sync with it
+        # rather than silently regenerating depth-4 corpora going forward.
+        default: "6"
+      selfplay_random_opening_plies:
+        description: "nightwing_selfplay/nightwing_match: random plies played at the start of each game before real search takes over, for opening variety"
+        required: false
+        default: "8"
+      selfplay_max_plies:
+        description: "nightwing_selfplay/nightwing_match: safety cap on game length (plies) before a game is abandoned as a draw"
+        required: false
+        default: "200"
+      tune_iterations:
+        description: "nightwing_tune: finite-difference gradient descent iterations (used for material mode and all 6 term modes below — PSQT included, though its own tune_psqt() uses an analytic gradient rather than finite differences, tune.h's own doc comment on why)"
+        required: false
+        default: "200"
+      match_games:
+        description: "nightwing_match: number of games played between tuned weights and eval::default_material_weights()"
+        required: false
+        default: "400"
+      sprt_elo0:
+        description: "nightwing_sprt: H0 Elo bound (the change is no better than this)"
+        required: false
+        default: "0"
+      sprt_elo1:
+        description: "nightwing_sprt: H1 Elo bound (the change is at least this good)"
+        required: false
+        default: "5"
+      sprt_batch_size:
+        description: "nightwing_sprt: games played per SPRT check (should be even)"
+        required: false
+        default: "20"
+      sprt_max_games:
+        description: "nightwing_sprt: hard safety cap on total games if neither SPRT bound is ever crossed"
+        required: false
+        default: "2000"
+
+      ucimatch_baseline_ref:
+        description: "uci-match: baseline (engine A) git ref -- full 40-char commit SHA, branch, or tag. Default is the parent of the commit that introduced Step 2b (b7d0be8)"
+        required: false
+        default: "b7d0be8165c1f470c2fd5a2b298e06a6b2f986b3"
+      ucimatch_candidate_ref:
+        description: "uci-match: candidate (engine B) git ref -- full 40-char commit SHA, branch, or tag. Default main = current main. For Step 2b ALONE, use cdbe1a68f47005a1ffcca1412001d0ce69d0f88c (the Step 2b commit itself)"
+        required: false
+        default: "main"
+      ucimatch_depth:
+        description: "uci-match: fixed search depth sent to both engines as `go depth N`"
+        required: false
+        default: "6"
+      ucimatch_movetime_ms:
+        description: "uci-match: optional. 0 = fixed depth (ucimatch_depth). Above 0 = `go movetime N` instead, so engine SPEED counts toward strength (a fixed-depth match cannot show a pure speed-up)"
+        required: false
+        default: "0"
+      ucimatch_nodes:
+        description: "uci-match: optional. 0 = use ucimatch_depth. Above 0 = `go nodes N` (ignored when ucimatch_movetime_ms is above 0). Node-limited play is deterministic in strength per node and does not depend on runner speed"
+        required: false
+        default: "0"
+      ucimatch_options_b:
+        description: "uci-match: optional. Space-separated Name=Value setoption pairs sent to engine B only, e.g. ProbCutMargin=156 AspirationInitialDelta=5. Non-empty = both engines are built with NIGHTWING_SEARCH_TUNING=ON (same commit: set baseline and candidate refs equal), and the job fails if B does not advertise every named option. Empty = ordinary production builds"
+        required: false
+        default: ""
+      ucimatch_sprt:
+        description: "uci-match: SPRT settings as four space-separated numbers: elo0 elo1 alpha beta. elo0 = H0 bound (candidate no better than this), elo1 = H1 bound (candidate at least this good), alpha = false-positive rate, beta = false-negative rate"
+        required: false
+        default: "-5 5 0.05 0.05"
+      ucimatch_max_games:
+        description: "uci-match: hard cap on games if neither SPRT bound is crossed"
+        required: false
+        default: "4000"
+      ucimatch_time_limit_min:
+        description: "uci-match: wall-clock limit for the match in minutes (job stops cleanly and reports the partial tally; hosted-runner jobs are capped at 360 minutes in total including builds)"
+        required: false
+        default: "300"
+      ucimatch_opening_plies:
+        description: "uci-match: random opening plies per game"
+        required: false
+        default: "8"
+      ucimatch_max_plies:
+        description: "uci-match: game-length cap in plies (a game reaching it is a draw)"
+        required: false
+        default: "300"
+      ucimatch_seed:
+        description: "uci-match: base seed for the random openings"
+        required: false
+        default: "1"
+      # One input holds both numbers: GitHub allows at most 25 workflow_dispatch
+      # inputs and this workflow is at the limit once this one is added.
+      ucimatch_clock:
+        description: "uci-match: optional game clock as two space-separated integers, base_ms increment_ms (for example '10000 100' = 10 s + 0.1 s per side), plus an optional third integer, the number of shards 1 to 8 (for example '10000 100 3'; default 1). With shards above 1 the games are split over that many parallel jobs, each on its own seed (ucimatch_seed + 100000 x shard index) and without an early stop, and a final job pools the tallies and evaluates the SPRT once; ucimatch_max_games is the total over all shards, and each shard is still stopped by ucimatch_time_limit_min. '0 0' (default) = off. Above 0 base = each side plays on a real clock (go wtime/btime/winc/binc) and losing on time loses the game; this is the only mode in which time-management code (soft/hard budgets, stability stop) affects the result, and it overrides ucimatch_movetime_ms, ucimatch_nodes and ucimatch_depth. Timed games depend on runner CPU speed, so expect more noise than node-limited play."
+        required: false
+        default: "0 0"
+      # spsa pipeline (nightwing_spsa, eval mobility or material weights).
+      # One input holds all the settings because GitHub allows at most 25
+      # workflow_dispatch inputs and this workflow already used 24.
+      spsa_settings:
+        description: "spsa: eight to ten space-separated values - iterations games_per_iter depth seed c r0 validation_games start_scale [target] [nodes] (default 100 16 6 1 2 8 400 1 0; start_scale 1 = current weights; target 0 = mobility, 1 = material, 2 = material with mg/eg tied, 3 = search constants from a NIGHTWING_SEARCH_TUNING build; for material use c about 20-150; for target 3 depth is ignored, c is a multiplier on each constant's own step (use 1), and nodes is the per-move node budget, default 20000)"
+        required: false
+        default: "100 16 6 1 2 8 400 1 0"
+
+# Least privilege by default: every job gets a read-only GITHUB_TOKEN unless
+# it declares its own `permissions:` block. Only the `release` job needs more
+# (`contents: write`, to publish the rolling and versioned releases) and
+# declares that itself. Third-party and first-party actions below are pinned
+# to full commit SHAs (the tag each SHA was resolved from is in the trailing
+# comment) so a moved or compromised tag cannot change what runs.
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            os_name: Linux
+            build_type: Release
+          - os: ubuntu-26.04
+            os_name: Linux
+            build_type: Debug
+          - os: macos-latest
+            os_name: macOS
+            build_type: Release
+          - os: macos-latest
+            os_name: macOS
+            build_type: Debug
+          - os: windows-latest
+            os_name: Windows
+            build_type: Release
+          - os: windows-latest
+            os_name: Windows
+            build_type: Debug
+
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os_name }} ${{ matrix.build_type }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Ninja needs cl.exe on PATH explicitly -- the Visual Studio generator
+      # locates MSVC automatically via its own toolchain-discovery logic,
+      # Ninja has no such mechanism and just invokes whatever compiler it's
+      # given. egor-tensin/vs-shell does this (a real, actively-used
+      # alternative to the more commonly-referenced ilammy/msvc-dev-cmd,
+      # switched to specifically because it's implemented in PowerShell, not
+      # Node.js -- ilammy/msvc-dev-cmd still declares itself as a Node 20
+      # action, which is what brought the "Node.js 20 is deprecated"
+      # annotation back after this workflow's earlier, separate Node 20 fix
+      # -- actions/checkout@v7, 2026-08-16 entry -- covered a different
+      # action entirely). Windows-only; Linux/macOS keep the default
+      # Makefiles generator, which already works correctly and isn't part of
+      # this change.
+      - name: Set up MSVC dev environment (Windows only)
+        if: runner.os == 'Windows'
+        uses: egor-tensin/vs-shell@7710434f30f873ff4ab78184b74cc576a10726d6 # v2
+        with:
+          arch: x64
+
+      # Ninja's actual availability on GitHub-hosted Windows runners has
+      # changed over time and isn't something to assume (see
+      # docs/DECISIONS.md's 2026-08-18 entry on this switch for the
+      # investigation) -- installing it explicitly via pip is the most
+      # reliable option: Python/pip is guaranteed present on every
+      # GitHub-hosted runner, and PyPI's `ninja` package is a real binary,
+      # not a wrapper around something that might not be there.
+      - name: Install Ninja (Windows only)
+        if: runner.os == 'Windows'
+        run: pip install ninja
+
+      # Windows uses Ninja (see docs/DECISIONS.md's 2026-08-18 entry: the
+      # Visual Studio generator represents Debug's compiler flags as
+      # structured per-file MSBuild XML properties rather than a plain
+      # command line, which is what made board/attacks.cpp's per-file
+      # optimization override in src/CMakeLists.txt unreliable to reason
+      # about there -- Ninja produces the same flat, literal compiler
+      # command line Linux/macOS's Makefiles generator already does, which
+      # is what that override is designed around). Linux/macOS are
+      # unchanged, using CMake's default generator for their platform.
+      - name: Configure CMake
+        run: cmake -B build ${{ runner.os == 'Windows' && '-G Ninja' || '' }} -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DNIGHTWING_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel
+
+      - name: Test
+        working-directory: build
+        run: ctest --output-on-failure --build-config ${{ matrix.build_type }}
+
+      # `ctest --output-on-failure` (the step above) only ever prints a
+      # test's own stdout when that test FAILS -- for the regression
+      # bench (tests/bench_tests.cpp, `[bench]` tag; docs/ROADMAP.md's
+      # own "node-count/strength tracked in SESSIONS.md per change"
+      # practice), the whole point is reading its printed `BENCH ...`
+      # node-count lines from a PASSING run, which the step above can
+      # never surface -- this was silently true from the day that
+      # practice was adopted, only noticed once a session actually went
+      # looking for those lines in a real CI log and found nothing (see
+      # docs/SESSIONS.md, 2026-08-26 (3)/(4)). `-V` (verbose) forces
+      # ctest to print a test's output regardless of pass/fail. Scoped to
+      # a single matrix leg (Linux Release, chosen arbitrarily among the
+      # six -- search is deterministic, so node counts are the same
+      # figures the OS/build-type wouldn't be expected to change) rather
+      # than repeated six times: the bench numbers are read by a human
+      # updating docs/SESSIONS.md, not asserted on by any test, so one
+      # copy of them is all that's ever actually useful.
+      # ROADMAP.md Priority Fixes (2026-09-22), "CI: also run the raw
+      # `nightwing_tests` binary once, non-isolated": ctest runs every test
+      # case in its own process, which hides cross-test global-state
+      # contamination (the opening-book bug was this class). One direct run
+      # of the whole binary in a single process catches it. Linux Release
+      # only ("once"): the run takes about 12 seconds there.
+      - name: Test, raw binary in a single process (Linux Release only)
+        if: matrix.os_name == 'Linux' && matrix.build_type == 'Release'
+        working-directory: build
+        run: ./tests/nightwing_tests
+
+      - name: Print regression bench (Linux Release only — see comment above)
+        if: matrix.os_name == 'Linux' && matrix.build_type == 'Release'
+        working-directory: build
+        run: ctest -R bench -V --build-config ${{ matrix.build_type }}
+
+      # Release & Packaging Infrastructure (ROADMAP.md, added 2026-08-15):
+      # the `release` job below needs each platform's Release-config
+      # binary to publish, and a job can only ever consume another job's
+      # output via a real artifact upload/download round-trip (matrix
+      # legs are separate runners; there's no shared filesystem to just
+      # read `build/src/nightwing` off after the fact). Debug legs are
+      # deliberately excluded — this project's own CI/test-only Debug
+      # (ASan/UBSan) builds aren't something an end user should run, per
+      # this same ROADMAP item's own text. `nightwing` is `src/
+      # CMakeLists.txt`'s actual executable target name (`add_executable
+      # (nightwing main.cpp)`) -- the UCI engine binary itself, not
+      # `nightwing_bench`/`nightwing_selfplay`/etc. All three OSes use a
+      # single-config generator here (CMake defaults on Linux/macOS,
+      # Ninja on Windows — see the "Configure CMake" step's own comment),
+      # so the binary always lands directly at `build/src/nightwing[.exe]`
+      # with no `Release/` subfolder to account for.
+      - name: Upload nightwing binary (Release only)
+        if: matrix.build_type == 'Release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightwing-binary-${{ matrix.os_name }}
+          path: build/src/nightwing${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+  # Session 254 (ROADMAP.md, rating-list/tournament preparation): AVX2 release
+  # binaries. CCRL testing uses AVX2 builds where available, and a build at a
+  # fixed CPU level (-march=x86-64-v3 / MSVC /arch:AVX2, option
+  # NIGHTWING_X86_64_V3, default OFF everywhere else) lets the BMI2 PEXT
+  # wrapper inline (measured about +22% NPS with -march=native, Session 250).
+  # The portable binaries built by `build-and-test` stay the default
+  # downloads; these are extra assets. Linux and Windows only (macOS runners
+  # are Apple Silicon, and the option is x86-only). The full test suite runs
+  # on the exact binaries that get published, and `release` waits for this
+  # job, so a miscompiled AVX2 build can never be published.
+  avx2-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            os_name: Linux
+          - os: windows-latest
+            os_name: Windows
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os_name }} AVX2 (x86-64-v3)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up MSVC dev environment (Windows only)
+        if: runner.os == 'Windows'
+        uses: egor-tensin/vs-shell@7710434f30f873ff4ab78184b74cc576a10726d6 # v2
+        with:
+          arch: x64
+      - name: Install Ninja (Windows only)
+        if: runner.os == 'Windows'
+        run: pip install ninja
+      - name: Configure CMake
+        run: cmake -B build ${{ runner.os == 'Windows' && '-G Ninja' || '' }} -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=ON -DNIGHTWING_X86_64_V3=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        working-directory: build
+        run: ctest --output-on-failure --build-config Release
+      - name: Upload AVX2 nightwing binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightwing-binary-${{ matrix.os_name }}-avx2
+          path: build/src/nightwing${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+  # ROADMAP.md Priority Fixes (2026-09-22), "ThreadSanitizer coverage":
+  # Lazy SMP, the lock-free TT and the background `go`/ponder threads were
+  # only ever exercised under ASan/UBSan, which cannot detect data races.
+  # This leg builds Debug with -DNIGHTWING_ENABLE_TSAN=ON (-fsanitize=thread,
+  # mutually exclusive with ASan/UBSan, hence a separate job rather than a
+  # matrix entry) and runs the WHOLE test suite directly via the raw binary.
+  # History: Session 175 widened it from the thread-touching tags
+  # `[smp],[thread_regression],[persistent_tt],[tt],[pondering],[hashfull],
+  # [uci]~[hash]` to the full suite minus `[hash]` (719 test cases, 691240
+  # assertions, zero reports locally and on CI, 129 s for the test step);
+  # Session 177 dropped the `[hash]` exclusion after a hosted-runner trial
+  # passed cleanly (8 test cases, 17 assertions, about 7 s, peak memory
+  # about 1.5 GB of 16 GB). The exclusion had been added because those
+  # cases were OOM-killed under TSan's shadow-memory overhead in a 4 GB
+  # local sandbox; hosted runners have the headroom. Linux only: TSan
+  # support on macOS runners is unreliable and MSVC has none.
+  # halt_on_error=1 so a detected race fails the job rather than only logging.
+  tsan-test:
+    runs-on: ubuntu-26.04
+    name: Linux Debug (ThreadSanitizer)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Configure CMake
+        run: cmake -B build_tsan -DCMAKE_BUILD_TYPE=Debug -DNIGHTWING_ENABLE_TSAN=ON -DNIGHTWING_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build_tsan --parallel
+
+      - name: Test (full suite)
+        working-directory: build_tsan
+        env:
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
+        run: ./tests/nightwing_tests
+
+  # ROADMAP.md, "External review, optional low-priority items" (Session 241):
+  # the shipped `nightwing` binary itself, not only the unit-test binary,
+  # run under the sanitizers while driven by a short randomized multi-thread
+  # UCI fuzz (tests/fuzz/uci_fuzz.py): background `go` threads, Lazy SMP
+  # (Threads up to 4), ponder/ponderhit/stop, `ucinewgame` and `position`
+  # sent mid-search, option changes, and a final `quit` raced against a
+  # running `go infinite`. Two legs, since ASan/UBSan and TSan are mutually
+  # exclusive: `asan` is the default Debug build (ASan + UBSan, see
+  # CMakeLists.txt), `tsan` adds -DNIGHTWING_ENABLE_TSAN=ON. A sanitizer
+  # report on stderr, a hang, an unexpected exit, a malformed `bestmove` or
+  # a non-zero exit after `quit` fails the leg; the fuzz seed and the last
+  # commands are printed so a failure can be replayed with `--seed`. Seeds
+  # are fixed per run number rather than random so a failing run is
+  # reproducible from the log alone (thread timing still varies). Linux
+  # only, for the same reasons as `tsan-test` above. Only the `nightwing`
+  # target is built (no tests), to keep the job short.
+  sanitizer-fuzz:
+    runs-on: ubuntu-26.04
+    name: Linux Debug fuzz (${{ matrix.name }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan+UBSan
+            build_dir: build_asan
+            cmake_flags: ""
+          - name: ThreadSanitizer
+            build_dir: build_tsan
+            cmake_flags: -DNIGHTWING_ENABLE_TSAN=ON
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Configure CMake
+        run: cmake -B ${{ matrix.build_dir }} -DCMAKE_BUILD_TYPE=Debug -DNIGHTWING_BUILD_TESTS=OFF ${{ matrix.cmake_flags }}
+
+      - name: Build nightwing
+        run: cmake --build ${{ matrix.build_dir }} --target nightwing --parallel
+
+      - name: UCI fuzz
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
+        run: |
+          python3 tests/fuzz/uci_fuzz.py \
+            --engine ${{ matrix.build_dir }}/src/nightwing \
+            --seconds 120 --seed ${{ github.run_number }} --max-threads 4
+
+  # ROADMAP.md, "SPSA tuner" item, step (2d) (docs/DECISIONS.md 2026-10-09
+  # and 2026-10-09 (3)/(4)): builds and tests the gated tuning configuration
+  # (CMake NIGHTWING_SEARCH_TUNING=ON, src/search/tunables.h), which no other
+  # job compiles. The full ctest suite runs, including the tuning-only cases
+  # in tests/tunables_tests.cpp and tests/spsa_search_tests.cpp and the
+  # existing `bench` node-count test, which proves the tuned constants'
+  # defaults reproduce the production search exactly. Linux/Release only; the
+  # tuning binary is a development tool, is never uploaded as an artifact
+  # here and never feeds the `release` job.
+  tuning-build-test:
+    runs-on: ubuntu-26.04
+    name: Linux Release (search tuning build)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Configure CMake
+        run: cmake -B build_tuning -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_SEARCH_TUNING=ON -DNIGHTWING_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build_tuning --parallel
+
+      - name: Verify the tuning options are advertised
+        working-directory: build_tuning
+        run: |
+          set -euo pipefail
+          OUT="$(printf 'uci\nquit\n' | ./src/nightwing)"
+          for opt in NullMoveReduction NullMoveBigReduction ProbCutMargin IIRMinDepth SingularMarginPerPly ImprovingFutilityDelta AspirationInitialDelta; do
+            echo "$OUT" | grep -q "^option name $opt type spin" || { echo "Missing option: $opt" >&2; exit 1; }
+          done
+          echo "All seven tuning options advertised."
+
+      - name: Test (full suite)
+        working-directory: build_tuning
+        run: ctest --output-on-failure --parallel 4
+
+  # ROADMAP.md Phase 5's final item ("Tuned weights committed, before/after
+  # strength comparison logged") needs a real large-scale run: thousands of
+  # nightwing_selfplay games piped into nightwing_tune, then a
+  # nightwing_match comparison of the tuned weights against
+  # eval::default_material_weights(). This is compute-heavy (thousands of
+  # fixed-depth searches), not something to hand-run in a chat sandbox with
+  # per-command time limits — src/tuner/selfplay_main.cpp's,
+  # src/tuner/tune_main.cpp's, and src/tuner/match_main.cpp's own header
+  # comments already document the intended venue for this as "a GitHub
+  # Actions workflow_dispatch job", extending this project's existing
+  # "GitHub Actions handles ALL building" convention to "and ALL running of
+  # anything compute-heavy like this too" (see docs/DECISIONS.md's
+  # 2026-08-31 entry for this job itself). Manually triggered only
+  # (`workflow_dispatch`, not `push`/
+  # `pull_request`) since this is a deliberate, occasional data-generation
+  # run, not a per-commit correctness check — it doesn't gate CI and CI's
+  # own green status doesn't depend on it. Linux Release only: search is
+  # deterministic given a seed, so the OS/build-type matrix build-and-test
+  # already exists for isn't a meaningful axis for a strength-tuning run,
+  # and running this on all 6 legs would be 6x the compute for zero
+  # additional signal.
+  tuning-pipeline:
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'tuning'
+    runs-on: ubuntu-26.04
+    name: Tuning pipeline (selfplay -> tune -> match)
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Tests aren't needed for this job — it only runs the three tuner/
+      # executables (nightwing_selfplay/nightwing_tune/nightwing_match),
+      # none of which are part of the Catch2 test binary. Skipping
+      # NIGHTWING_BUILD_TESTS avoids an unnecessary Catch2 FetchContent +
+      # compile on a job that's already going to spend most of its time in
+      # the actual self-play/tune/match run below, not in the build step.
+      - name: Configure CMake (Release, no tests)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF
+
+      - name: Build tuner executables
+        run: cmake --build build --config Release --parallel --target nightwing_selfplay nightwing_tune nightwing_match
+
+      # Positional args, per each tool's own header comment:
+      #   nightwing_selfplay [num_games] [base_seed] [search_depth] [random_opening_plies] [max_plies]
+      #   nightwing_tune     [iterations] [learning_rate] [finite_diff_epsilon] [sigmoid_scale]
+      #   nightwing_match    [num_games] [base_seed] [search_depth] [random_opening_plies] [max_plies]
+      # base_seed is fixed (1) for both selfplay and match so a re-run of
+      # this workflow with unchanged inputs is exactly reproducible.
+      # nightwing_tune's own progress/loss-curve output goes to stderr, not
+      # stdout (match_main.cpp's own header comment) — tuned_weights.txt
+      # below only ever receives the five "pawn_mg=... pawn_eg=..." lines
+      # nightwing_match expects on its stdin.
+      - name: Run self-play -> tune -> match pipeline
+        working-directory: build
+        run: |
+          set -euo pipefail
+          echo "== nightwing_selfplay: ${{ inputs.selfplay_games }} games =="
+          ./src/nightwing_selfplay \
+            "${{ inputs.selfplay_games }}" 1 \
+            "${{ inputs.selfplay_search_depth }}" \
+            "${{ inputs.selfplay_random_opening_plies }}" \
+            "${{ inputs.selfplay_max_plies }}" \
+            > training_data.txt
+          wc -l training_data.txt
+
+          echo "== nightwing_tune: ${{ inputs.tune_iterations }} iterations =="
+          ./src/nightwing_tune "${{ inputs.tune_iterations }}" \
+            < training_data.txt > tuned_weights.txt
+          cat tuned_weights.txt
+
+          echo "== nightwing_match: tuned vs. default_material_weights(), ${{ inputs.match_games }} games =="
+          ./src/nightwing_match \
+            "${{ inputs.match_games }}" 1 \
+            "${{ inputs.selfplay_search_depth }}" \
+            "${{ inputs.selfplay_random_opening_plies }}" \
+            "${{ inputs.selfplay_max_plies }}" \
+            < tuned_weights.txt | tee match_result.txt
+
+      - name: Upload pipeline artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tuning-pipeline-results
+          path: |
+            build/training_data.txt
+            build/tuned_weights.txt
+            build/match_result.txt
+          retention-days: 30
+
+  # ROADMAP.md's "Actually run tune_mobility()/tune_space()/tune_threats()/
+  # tune_king_safety()/tune_pawns() against real self-play data" item, PLUS
+  # PSQT (`--psqt`, `tune_psqt()`) added to this same matrix rather than
+  # left out: PSQT was already fully built and CLI-wired (Tier 0 Step 6,
+  # tune_main.cpp's own `--psqt` flag) but had never actually been added
+  # to this workflow at all — a real gap, not a deliberate scoping choice,
+  # noticed only when asked directly "how to Texel-tune the WHOLE thing in
+  # GitHub Actions" and checked against this file rather than assumed
+  # already covered. PSQT fits this same matrix cleanly despite being
+  # algorithmically different (analytic gradient, tune.h's own doc
+  # comment, vs. finite-difference for the other five): tune_main.cpp's
+  # own CLI dispatch treats `--psqt` exactly like any other mode flag
+  # (same positional-argument slot, same internal `TuneConfig::learning_rate`
+  # override handled inside tune_main.cpp itself, not something this
+  # workflow needs to special-case), and — measured directly, not assumed
+  # — PSQT's own per-iteration cost is roughly `1/(2N+1)` of a
+  # finite-difference term's at the same N, since an analytic gradient is
+  # ONE pass over the training data per iteration rather than `2N+1`
+  # (tune.h's own header comment on why PSQT specifically got an analytic
+  # path in the first place): ~26 minutes at this workflow's own
+  # 5000-game/200-iteration defaults, the cheapest leg in this entire
+  # matrix despite having by far the most parameters (768). No
+  # `nightwing_match` counterpart for PSQT either, same reason as the
+  # other five (`tuner::match.h`'s own `eval::MaterialWeights`-only
+  # scope) — and PSQT's own tuned result is a per-square 8x8 grid, not
+  # `name=value` lines (`print_psqt_field()`, tune_main.cpp), written to
+  # stderr rather than stdout, so `tuned_weights.txt` for this leg will be
+  # an empty file; that's expected, not a bug — the real output is in
+  # `tune_stderr.txt`.
+  #
+  # ROADMAP.md's "Actually run tune_mobility()/tune_space()/tune_threats()/
+  # tune_king_safety()/tune_pawns() against real self-play data" item. A
+  # SEPARATE job per mode (matrix strategy below), not extra steps tacked
+  # onto tuning-pipeline above, for a real, measured reason: a single
+  # GitHub-hosted job has a hard 6-hour execution ceiling, and these five
+  # terms' own parameter counts vary by an order of magnitude (space: 2,
+  # pawns: 59) — compute_loss()'s own cost scales with TRAINING POSITION
+  # COUNT, walked 2*N+1 times per tuning iteration (finite-difference), so
+  # a 59-parameter table costs ~30x a 2-parameter one at the same
+  # iteration count. Measured directly (this session, a real build, a
+  # 732-position corpus, 20 iterations per mode) and scaled linearly to
+  # this workflow's own 5000-game/200-iteration defaults: pawns alone
+  # comes out to roughly 2.5-3 hours by itself, and mobility+space+
+  # threats+king-safety+pawns run SEQUENTIALLY in one job (as an earlier
+  # version of this workflow briefly had it) sums to close enough to 6
+  # hours — before self-play/material-tune/match's own time, and before
+  # checkout/build/artifact-upload overhead — that a real dispatch risks
+  # the job being killed by the platform ceiling with NOTHING uploaded,
+  # including modes that finished fine minutes earlier. Splitting into
+  # independent jobs fixes this two ways at once: GitHub runs independent
+  # jobs concurrently (account concurrency limits permitting), so total
+  # WALL-CLOCK time drops to roughly the slowest single mode (pawns, ~3
+  # hours) instead of the sum of all six: and each job gets its own full
+  # 6-hour ceiling and its own artifact upload, so one mode running long
+  # or failing doesn't cost the others their results.
+  #
+  # Each job regenerates training_data.txt itself with the SAME
+  # selfplay_games/selfplay_search_depth/selfplay_random_opening_plies/
+  # selfplay_max_plies inputs and the same fixed base_seed=1 the
+  # tuning-pipeline job above uses — nightwing_selfplay is fully
+  # deterministic given identical inputs (tuner/selfplay.h's own header
+  # comment), so this produces the EXACT SAME corpus tuning-pipeline's own
+  # material run trains against, not a separately-drawn, not-directly-
+  # comparable one, without needing cross-job artifact hand-off (a real
+  # option too, but a second job dependency/download step for a
+  # regeneration this cheap — ~6 minutes of this job's own multi-hour
+  # budget — isn't worth the added coupling). No nightwing_match
+  # counterpart here: tuner::match.h is deliberately scoped to
+  # eval::MaterialWeights only (its own header comment) — generalizing it
+  # is a distinct, not-yet-scoped future item, out of reach of this one.
+  tuning-pipeline-term:
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'tuning'
+    runs-on: ubuntu-26.04
+    # `name:` is the string GitHub's own run-summary UI shows per matrix
+    # leg (the "Matrix: tuning-pipeline-term" list on the Actions run
+    # page) -- `matrix.label` (a small, explicit include-list below,
+    # NOT derived from `matrix.mode` via string manipulation, since
+    # GitHub Actions expressions have no built-in capitalize()) exists
+    # so that list reads as a short, unambiguous "Mobility"/"Space"/
+    # "Threats"/"King-safety"/"Pawns"/"PSQT" rather than a long, mobile-
+    # UI-truncating "Tuning pipeline, king-saf..." this job's own name
+    # used before. `matrix.mode` (still the actual `--mode` value the
+    # step below passes to nightwing_tune) is unchanged.
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: psqt
+            label: PSQT
+          - mode: mobility
+            label: Mobility
+          - mode: space
+            label: Space
+          - mode: threats
+            label: Threats
+          - mode: king-safety
+            label: King-safety
+          - mode: pawns
+            label: Pawns
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Configure CMake (Release, no tests)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF
+
+      - name: Build tuner executables
+        run: cmake --build build --config Release --parallel --target nightwing_selfplay nightwing_tune
+
+      # Same positional args as tuning-pipeline's own step above; see that
+      # step's own comment for the full reference. nightwing_tune's
+      # `--${{ matrix.mode }}` must be its own separate argument, before
+      # `tune_iterations` (tune_main.cpp's own CLI-mode-must-be-argv[1]
+      # convention, tuner/tune_main.cpp's own header comment).
+      # NIGHTWING_TUNE_KEEP_SIGN (tune_main.cpp, Session 209) keeps every
+      # parameter on its starting value's side of zero, so a fit cannot flip
+      # a term's sign (Session 285: the unconstrained mobility, king-safety
+      # and pawn fits did, and were not built into candidates). Honored by
+      # the five single-term modes; the PSQT leg ignores it and logs that.
+      - name: Run self-play -> tune (${{ matrix.mode }}) pipeline
+        working-directory: build
+        env:
+          NIGHTWING_TUNE_KEEP_SIGN: "1"
+        run: |
+          set -euo pipefail
+          echo "== nightwing_selfplay: ${{ inputs.selfplay_games }} games =="
+          ./src/nightwing_selfplay \
+            "${{ inputs.selfplay_games }}" 1 \
+            "${{ inputs.selfplay_search_depth }}" \
+            "${{ inputs.selfplay_random_opening_plies }}" \
+            "${{ inputs.selfplay_max_plies }}" \
+            > training_data.txt
+          wc -l training_data.txt
+
+          echo "== nightwing_tune --${{ matrix.mode }}: ${{ inputs.tune_iterations }} iterations =="
+          ./src/nightwing_tune "--${{ matrix.mode }}" "${{ inputs.tune_iterations }}" \
+            < training_data.txt > tuned_weights.txt 2> tune_stderr.txt
+          cat tuned_weights.txt
+          tail -40 tune_stderr.txt
+
+      - name: Upload pipeline artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tuning-pipeline-${{ matrix.mode }}-results
+          path: |
+            build/tuned_weights.txt
+            build/tune_stderr.txt
+          retention-days: 30
+
+  # ROADMAP.md Phase 8's "PGO build pipeline" item. Manually triggered
+  # only (`workflow_dispatch`, same rationale as `tuning-pipeline` above)
+  # -- a two-stage PGO build is a deliberate, occasional release-quality
+  # step, not a per-commit correctness check, and doesn't gate regular
+  # CI. Linux only: PGO here is GCC/Clang-only by design (see
+  # CMakeLists.txt's own NIGHTWING_PGO_PHASE comment for why MSVC is out
+  # of scope this session), and a single representative platform is
+  # enough to validate the pipeline itself works — this job produces a
+  # downloadable artifact for whoever wants the actual optimized binary,
+  # not a cross-platform correctness matrix (build-and-test above
+  # already covers that, without PGO).
+  #
+  # CRITICAL: both cmake invocations below target the SAME build
+  # directory (`build`) and never rename the `nightwing` executable
+  # target — see CMakeLists.txt's own NIGHTWING_PGO_PHASE comment for
+  # why either one breaks GCC's own profile-file-to-binary-name
+  # association silently (produces a working but NON-PGO-optimized
+  # binary with a full set of masked "missing profile" warnings, not a
+  # build failure — the kind of mistake that's easy to ship unnoticed).
+  pgo-build:
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'pgo'
+    runs-on: ubuntu-26.04
+    name: PGO build pipeline (generate -> train -> use -> verify)
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Configure CMake (Release, PGO generate phase)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF -DNIGHTWING_PGO_PHASE=generate
+
+      - name: Build instrumented engine
+        run: cmake --build build --config Release --parallel --target nightwing
+
+      # Training workload: the same fixed bench positions this project
+      # already uses for regression tracking (src/bench_positions.h),
+      # plus a couple of ordinary `go` searches from both the starting
+      # position and a short reply, specifically so the opening book
+      # (book.cpp — `bench` alone never touches it, since
+      # search_fixed_depth() bypasses book entirely) also gets real
+      # profile coverage, not just left to `-Wno-missing-profile` to
+      # paper over. Verified directly, in a development sandbox before
+      # this job was written, that this exact combination already
+      # exercises every single .cpp file in nightwing_lib.
+      - name: Run training workload
+        working-directory: build
+        run: |
+          ./src/nightwing bench
+          printf 'uci\nposition startpos\ngo depth 8\nposition startpos moves e2e4 e7e5\ngo depth 8\nquit\n' | ./src/nightwing
+
+      # Reconfigures the SAME build directory in place (this step's own
+      # job-level comment above has the full reasoning on why this
+      # matters) -- also turns tests on now, so the verification step
+      # below builds and runs the PGO-optimized library, not a second,
+      # separate non-PGO copy of it.
+      - name: Reconfigure CMake (PGO use phase, tests on)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=ON -DNIGHTWING_PGO_PHASE=use
+
+      - name: Rebuild optimized engine and test suite
+        run: cmake --build build --config Release --parallel
+
+      # Confirms the PGO-optimized nightwing_lib is still correct, not
+      # just faster -- PGO only changes codegen/optimization decisions,
+      # never program logic, so every existing test should still pass
+      # unchanged; a failure here would mean something about this
+      # pipeline itself (not an ordinary code change) broke correctness.
+      - name: Test PGO-optimized build
+        working-directory: build
+        run: ctest --output-on-failure --build-config Release
+
+      # `bench`'s own "Nodes searched" total is a genuine correctness
+      # cross-check, not just informational here: PGO must never change
+      # WHAT the engine computes, only how fast — an unexpected total
+      # here (versus the plain, non-PGO build-and-test job's own bench
+      # numbers, docs/SESSIONS.md) would indicate this pipeline
+      # introduced a real behavioral difference, not just a speed one.
+      - name: Run bench on the PGO-optimized binary
+        working-directory: build
+        run: ./src/nightwing bench
+
+      # Speed comparison against a plain Release build (ROADMAP.md speed plan
+      # item 7, Session 274): the plain engine is built from the same commit
+      # into build-plain, then `bench 10` is timed alternately on both. The
+      # script fails only if the two node counts differ; the speed ratio is a
+      # report in the job log, read when deciding whether to keep this artifact.
+      - name: Build plain Release engine for comparison
+        run: |
+          cmake -B build-plain -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF
+          cmake --build build-plain --config Release --parallel --target nightwing
+
+      - name: Compare plain and PGO speed (alternating bench 10 runs)
+        run: python3 tests/scripts/ab_bench.py build-plain/src/nightwing build/src/nightwing --runs 9 --depth 10
+
+      - name: Upload PGO-optimized binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightwing-pgo-linux
+          path: build/src/nightwing
+          retention-days: 30
+
+  # ROADMAP.md Phase 8's "SPRT testing setup/process for validating future
+  # changes" item. Manually triggered only (`workflow_dispatch`, same
+  # rationale as `tuning-pipeline`/`pgo-build` above) — an SPRT run is a
+  # deliberate, occasional strength-validation step for a specific proposed
+  # change, not a per-commit correctness check. Linux Release only, same
+  # "search is deterministic given a seed, cross-platform isn't a
+  # meaningful axis here" reasoning as `tuning-pipeline`.
+  #
+  # This job demonstrates the actual end-to-end process a future session
+  # (or person) can reuse to validate ANY proposed change with a real
+  # accept/reject decision rather than a fixed-game match's bare point
+  # estimate (tuner::match.h's own header comment on the difference,
+  # tuner::sprt.h's own header comment on the method): here, self-play ->
+  # tune produces a candidate weight vector, and nightwing_sprt (not
+  # nightwing_match) is what decides whether it's actually worth adopting.
+  # The identical nightwing_sprt tool works just as well standing alone,
+  # fed any other candidate eval::MaterialWeights on stdin — the self-play/
+  # tune steps above it in this job are one example producer of a
+  # candidate to test, not a requirement of the SPRT process itself.
+  sprt-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'sprt'
+    runs-on: ubuntu-26.04
+    name: SPRT pipeline (selfplay -> tune -> sprt)
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Configure CMake (Release, no tests)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF
+
+      - name: Build tuner executables
+        run: cmake --build build --config Release --parallel --target nightwing_selfplay nightwing_tune nightwing_sprt
+
+      # Positional args:
+      #   nightwing_selfplay [num_games] [base_seed] [search_depth] [random_opening_plies] [max_plies]
+      #   nightwing_tune     [iterations] [learning_rate] [finite_diff_epsilon] [sigmoid_scale]
+      #   nightwing_sprt     [elo0] [elo1] [alpha] [beta] [batch_size] [max_games]
+      #                      [base_seed] [search_depth] [random_opening_plies] [max_plies]
+      # (sprt_main.cpp's own header comment has the full list.) base_seed
+      # is fixed (1) for both selfplay and the SPRT run so a re-run of this
+      # workflow with unchanged inputs is exactly reproducible. alpha/beta
+      # are left at nightwing_sprt's own defaults (0.05/0.05, the
+      # conventional Fishtest-style error rates) — not exposed as separate
+      # workflow_dispatch inputs, since changing them changes what
+      # "accept"/"reject" statistically MEANS, not just how long the test
+      # runs; the four inputs that are exposed (elo0/elo1/batch_size/
+      # max_games) are the ones that vary run-to-run for a genuinely
+      # different question being asked, not the test's own error-rate
+      # calibration.
+      - name: Run self-play -> tune -> SPRT pipeline
+        working-directory: build
+        run: |
+          set -euo pipefail
+          echo "== nightwing_selfplay: ${{ inputs.selfplay_games }} games =="
+          ./src/nightwing_selfplay \
+            "${{ inputs.selfplay_games }}" 1 \
+            "${{ inputs.selfplay_search_depth }}" \
+            "${{ inputs.selfplay_random_opening_plies }}" \
+            "${{ inputs.selfplay_max_plies }}" \
+            > training_data.txt
+          wc -l training_data.txt
+
+          echo "== nightwing_tune: ${{ inputs.tune_iterations }} iterations =="
+          ./src/nightwing_tune "${{ inputs.tune_iterations }}" \
+            < training_data.txt > tuned_weights.txt
+          cat tuned_weights.txt
+
+          echo "== nightwing_sprt: tuned vs. default_material_weights(), elo0=${{ inputs.sprt_elo0 }} elo1=${{ inputs.sprt_elo1 }} =="
+          ./src/nightwing_sprt \
+            "${{ inputs.sprt_elo0 }}" "${{ inputs.sprt_elo1 }}" 0.05 0.05 \
+            "${{ inputs.sprt_batch_size }}" "${{ inputs.sprt_max_games }}" 1 \
+            "${{ inputs.selfplay_search_depth }}" \
+            "${{ inputs.selfplay_random_opening_plies }}" \
+            "${{ inputs.selfplay_max_plies }}" \
+            < tuned_weights.txt | tee sprt_result.txt
+
+      - name: Upload pipeline artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sprt-pipeline-results
+          path: |
+            build/training_data.txt
+            build/tuned_weights.txt
+            build/sprt_result.txt
+          retention-days: 30
+
+  # ROADMAP.md, "SPSA tuner" item, step 1b: runs nightwing_spsa
+  # (src/tuner/spsa_main.cpp) over the eval mobility weights with
+  # fixed-depth self-play matches. Manually triggered only (`workflow_dispatch`
+  # with pipeline = spsa). Inputs go through `env:` rather than being
+  # interpolated into the script. The result is also written to the job
+  # summary so it can be read on a phone without downloading the artifact.
+  # The tuned values are a CANDIDATE only: they still need SPRT gating
+  # before being committed.
+  spsa-tune:
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'spsa'
+    runs-on: ubuntu-26.04
+    name: SPSA tuning (eval weights or search constants)
+    timeout-minutes: 330
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Target 3 (search constants) tunes a NIGHTWING_SEARCH_TUNING=ON
+      # binary through the UCI runner, so it needs that configuration and
+      # the `nightwing` engine target as well; targets 0-2 are unchanged.
+      - name: Configure CMake (Release, no tests; tuning options ON only for target 3)
+        env:
+          SPSA_SETTINGS: ${{ inputs.spsa_settings }}
+        run: |
+          set -euo pipefail
+          read -r -a SPSA_ARR <<< "$SPSA_SETTINGS"
+          TUNING=OFF
+          if [ "$(printf '%.0f' "${SPSA_ARR[8]:-0}" 2>/dev/null || echo 0)" = "3" ]; then TUNING=ON; fi
+          echo "NW_TUNING=$TUNING" >> "$GITHUB_ENV"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF -DNIGHTWING_SEARCH_TUNING=$TUNING
+
+      - name: Build nightwing_spsa (and the engine for target 3)
+        run: |
+          set -euo pipefail
+          if [ "$NW_TUNING" = "ON" ]; then
+            cmake --build build --config Release --parallel --target nightwing_spsa nightwing
+          else
+            cmake --build build --config Release --parallel --target nightwing_spsa
+          fi
+
+      # Positional args (spsa_main.cpp's own header comment):
+      #   nightwing_spsa [iterations] [games_per_iteration] [search_depth] [seed]
+      #                  [c] [r0] [validation_games] [start_scale] [target]
+      #                  [engine_path] [nodes] [time_limit_seconds]
+      # (engine_path, nodes and time_limit_seconds are used by target 3 only;
+      # engine_path is always the tuning build's own ./src/nightwing.)
+      # time_limit_seconds is 18000 (300 minutes): with the 330-minute job
+      # timeout that leaves 30 minutes for checkout, the build and the summary.
+      # When the limit is reached the tuner stops before an iteration that
+      # would overrun, prints the theta reached so far and exits 0, so the
+      # result is kept instead of the job being killed with no output.
+      - name: Run SPSA
+        working-directory: build
+        env:
+          SPSA_SETTINGS: ${{ inputs.spsa_settings }}
+        run: |
+          set -euo pipefail
+          SPSA_TARGET=0
+          read -r SPSA_ITERATIONS SPSA_GAMES SPSA_DEPTH SPSA_SEED SPSA_C SPSA_R0 SPSA_VALIDATION SPSA_START SPSA_TARGET_IN SPSA_NODES_IN SPSA_EXTRA <<< "$SPSA_SETTINGS"
+          SPSA_TARGET="${SPSA_TARGET_IN:-0}"
+          SPSA_NODES="${SPSA_NODES_IN:-20000}"
+          for v in "$SPSA_ITERATIONS" "$SPSA_GAMES" "$SPSA_DEPTH" "$SPSA_SEED" "$SPSA_C" "$SPSA_R0" "$SPSA_VALIDATION" "${SPSA_START:-x}" "$SPSA_TARGET" "$SPSA_NODES"; do
+            if ! [[ "$v" =~ ^[0-9]+([.][0-9]+)?$ ]] || [ -n "${SPSA_EXTRA:-}" ]; then
+              echo "Bad spsa_settings (need eight to ten numbers): '$SPSA_SETTINGS'" >&2
+              exit 1
+            fi
+          done
+          if [ -n "${SPSA_NODES_IN:-}" ] && [ "$NW_TUNING" != "ON" ]; then
+            echo "A tenth value (nodes) is only valid with target 3: '$SPSA_SETTINGS'" >&2
+            exit 1
+          fi
+          if [ "$NW_TUNING" = "ON" ]; then
+            ./src/nightwing_spsa "$SPSA_ITERATIONS" "$SPSA_GAMES" "$SPSA_DEPTH" \
+              "$SPSA_SEED" "$SPSA_C" "$SPSA_R0" "$SPSA_VALIDATION" "$SPSA_START" "$SPSA_TARGET" \
+              "$PWD/src/nightwing" "$SPSA_NODES" 18000 \
+              2> >(tee spsa_progress.txt >&2) | tee spsa_result.txt
+          else
+            ./src/nightwing_spsa "$SPSA_ITERATIONS" "$SPSA_GAMES" "$SPSA_DEPTH" \
+              "$SPSA_SEED" "$SPSA_C" "$SPSA_R0" "$SPSA_VALIDATION" "$SPSA_START" "$SPSA_TARGET" \
+              2> >(tee spsa_progress.txt >&2) | tee spsa_result.txt
+          fi
+          {
+            case "$SPSA_TARGET" in 1) SPSA_NAME="eval material weights" ;; 2) SPSA_NAME="eval material weights, mg/eg tied" ;; 3) SPSA_NAME="search constants" ;; *) SPSA_NAME="eval mobility weights" ;; esac
+            echo "### SPSA result ($SPSA_NAME)"
+            echo ""
+            if grep -q 'stopped early' spsa_progress.txt; then
+              echo "**$(grep -h 'stopped early' spsa_progress.txt)**"
+              echo ""
+            fi
+            if [ "$NW_TUNING" = "ON" ]; then
+              echo "iterations=$SPSA_ITERATIONS games/iter=$SPSA_GAMES nodes/move=$SPSA_NODES seed=$SPSA_SEED c_scale=$SPSA_C r0=$SPSA_R0 validation=$SPSA_VALIDATION start_scale=$SPSA_START target=$SPSA_TARGET"
+            else
+              echo "iterations=$SPSA_ITERATIONS games/iter=$SPSA_GAMES depth=$SPSA_DEPTH seed=$SPSA_SEED c=$SPSA_C r0=$SPSA_R0 validation=$SPSA_VALIDATION start_scale=$SPSA_START target=$SPSA_TARGET"
+            fi
+            echo ""
+            echo '```'
+            cat spsa_result.txt
+            echo '```'
+            echo ""
+            if [ "$NW_TUNING" = "ON" ]; then
+              echo "Search-constant defaults: NullMoveReduction 2, NullMoveBigReduction 3, ProbCutMargin 200, IIRMinDepth 4, SingularMarginPerPly 2, ImprovingFutilityDelta 60, AspirationInitialDelta 25. Node-limited play from a tuning build. A candidate only: SPRT-gate against the production build before committing."
+            else
+              echo "Mobility defaults are knight 4/4, bishop 5/5, rook 2/4, queen 1/2 (mg/eg); material defaults are knight 320, bishop 330, rook 500, queen 900 (pawn anchored at 100). A candidate only: SPRT-gate before committing."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload SPSA artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spsa-results
+          path: |
+            build/spsa_result.txt
+            build/spsa_progress.txt
+          retention-days: 30
+
+  # ROADMAP.md Priority Fixes (2026-09-22), "Engine-vs-engine match
+  # infrastructure for search-code changes" -- first real use: the
+  # "Staged / lazy move generation" item's Step 3b. Manually triggered only
+  # (`workflow_dispatch`, same rationale as `sprt-test`). Unlike `sprt-test`,
+  # which compares eval weights inside ONE binary, this builds TWO separate
+  # engine binaries from two git refs and plays them against each other
+  # over UCI with `nightwing_uci_match` (src/tuner/uci_match_main.cpp), so
+  # it can compare two versions of the search code itself. The runner tool
+  # is always built from the ref this workflow was dispatched on; the two
+  # engines are built from `ucimatch_baseline_ref` / `ucimatch_candidate_ref`.
+  # All settings arrive as `env:` values rather than being interpolated into
+  # the script text, so a free-text input cannot inject shell commands.
+  # Splits ucimatch_clock into its shard count and builds the job matrix.
+  # One shard (the default) is the single job of every earlier run. More
+  # shards play independent games in parallel jobs so a clock run can exceed
+  # what one job plays inside its time cap (docs/DECISIONS.md 2026-11-01 (5)).
+  uci-match-plan:
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'uci-match'
+    runs-on: ubuntu-26.04
+    name: UCI match plan (shards)
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    env:
+      CLOCK_SETTINGS: ${{ inputs.ucimatch_clock }}
+    steps:
+      - name: Read the shard count and build the matrix
+        id: plan
+        run: |
+          set -euo pipefail
+          read -r CLOCK_BASE CLOCK_INC CLOCK_SHARDS CLOCK_EXTRA <<< "$CLOCK_SETTINGS"
+          CLOCK_SHARDS="${CLOCK_SHARDS:-1}"
+          if ! [[ "$CLOCK_SHARDS" =~ ^[0-9]+$ ]] || [ -n "${CLOCK_EXTRA:-}" ] \
+             || [ "$CLOCK_SHARDS" -lt 1 ] || [ "$CLOCK_SHARDS" -gt 8 ]; then
+            echo "ucimatch_clock shard count must be an integer from 1 to 8 (got '$CLOCK_SETTINGS')" >&2
+            exit 1
+          fi
+          MATRIX="[0"
+          for ((i = 1; i < CLOCK_SHARDS; i++)); do
+            MATRIX+=",$i"
+          done
+          MATRIX+="]"
+          echo "shards=$CLOCK_SHARDS" >> "$GITHUB_OUTPUT"
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "shards: $CLOCK_SHARDS, matrix: $MATRIX"
+
+  uci-match-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'uci-match'
+    needs: uci-match-plan
+    runs-on: ubuntu-26.04
+    name: UCI match (baseline vs. candidate, SPRT)
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.uci-match-plan.outputs.matrix) }}
+
+    env:
+      SHARDS: ${{ needs.uci-match-plan.outputs.shards }}
+      SHARD: ${{ matrix.shard }}
+      BASELINE_REF: ${{ inputs.ucimatch_baseline_ref }}
+      CANDIDATE_REF: ${{ inputs.ucimatch_candidate_ref }}
+      DEPTH: ${{ inputs.ucimatch_depth }}
+      MOVETIME_MS: ${{ inputs.ucimatch_movetime_ms }}
+      NODES: ${{ inputs.ucimatch_nodes }}
+      CLOCK_SETTINGS: ${{ inputs.ucimatch_clock }}
+      OPTIONS_B: ${{ inputs.ucimatch_options_b }}
+      SPRT_SETTINGS: ${{ inputs.ucimatch_sprt }}
+      MAX_GAMES: ${{ inputs.ucimatch_max_games }}
+      TIME_LIMIT_MIN: ${{ inputs.ucimatch_time_limit_min }}
+      OPENING_PLIES: ${{ inputs.ucimatch_opening_plies }}
+      MAX_PLIES: ${{ inputs.ucimatch_max_plies }}
+      SEED: ${{ inputs.ucimatch_seed }}
+
+    steps:
+      - name: Checkout runner (the ref this workflow was dispatched on)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: runner
+
+      - name: Checkout baseline (engine A)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ucimatch_baseline_ref }}
+          path: baseline
+
+      - name: Checkout candidate (engine B)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ucimatch_candidate_ref }}
+          path: candidate
+
+      - name: Show the three commits
+        run: |
+          echo "runner   : $(git -C runner log -1 --format='%H %s')"
+          echo "baseline : $(git -C baseline log -1 --format='%H %s')"
+          echo "candidate: $(git -C candidate log -1 --format='%H %s')"
+
+      # Splits ucimatch_sprt into ELO0/ELO1/ALPHA/BETA and validates
+      # ucimatch_options_b (docs/DECISIONS.md 2026-10-09 (6)). A non-empty
+      # options string switches both engine builds to the tuning
+      # configuration (NIGHTWING_SEARCH_TUNING=ON, src/search/tunables.h).
+      - name: Parse and validate settings
+        run: |
+          set -euo pipefail
+          read -r ELO0 ELO1 ALPHA BETA SPRT_EXTRA <<< "$SPRT_SETTINGS"
+          for v in "${ELO0:-x}" "${ELO1:-x}" "${ALPHA:-x}" "${BETA:-x}"; do
+            if ! [[ "$v" =~ ^-?[0-9]+([.][0-9]+)?$ ]] || [ -n "${SPRT_EXTRA:-}" ]; then
+              echo "Bad ucimatch_sprt (need four numbers: elo0 elo1 alpha beta): '$SPRT_SETTINGS'" >&2
+              exit 1
+            fi
+          done
+          TUNING_BUILD=OFF
+          if [ -n "${OPTIONS_B// /}" ]; then
+            TUNING_BUILD=ON
+            for kv in $OPTIONS_B; do
+              if ! [[ "$kv" =~ ^[A-Za-z][A-Za-z0-9]*=-?[0-9]+$ ]]; then
+                echo "Bad ucimatch_options_b entry '$kv' (expected Name=IntegerValue, space-separated)" >&2
+                exit 1
+              fi
+            done
+          fi
+          for v in "$NODES" "$MOVETIME_MS"; do
+            if ! [[ "$v" =~ ^[0-9]+$ ]]; then
+              echo "ucimatch_nodes and ucimatch_movetime_ms must be non-negative integers" >&2
+              exit 1
+            fi
+          done
+          # ucimatch_clock: "base_ms increment_ms" plus an optional shard count
+          # (docs/DECISIONS.md 2026-11-01 (5)); the plan job validates the count.
+          read -r CLOCK_BASE CLOCK_INC CLOCK_SHARDS CLOCK_EXTRA <<< "$CLOCK_SETTINGS"
+          if ! [[ "$CLOCK_BASE" =~ ^[0-9]+$ ]] || ! [[ "$CLOCK_INC" =~ ^[0-9]+$ ]] || [ -n "${CLOCK_EXTRA:-}" ]; then
+            echo "ucimatch_clock must be 'base_ms increment_ms' with an optional shard count (got '$CLOCK_SETTINGS')" >&2
+            exit 1
+          fi
+          {
+            echo "ELO0=$ELO0"
+            echo "ELO1=$ELO1"
+            echo "ALPHA=$ALPHA"
+            echo "BETA=$BETA"
+            echo "TUNING_BUILD=$TUNING_BUILD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build runner
+        run: |
+          cmake -S runner -B runner/build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF
+          cmake --build runner/build --config Release --parallel --target nightwing_uci_match_cli
+
+      - name: Build baseline engine
+        run: |
+          cmake -S baseline -B baseline/build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF -DNIGHTWING_SEARCH_TUNING=$TUNING_BUILD
+          cmake --build baseline/build --config Release --parallel --target nightwing
+
+      - name: Build candidate engine
+        run: |
+          cmake -S candidate -B candidate/build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF -DNIGHTWING_SEARCH_TUNING=$TUNING_BUILD
+          cmake --build candidate/build --config Release --parallel --target nightwing
+
+      # An engine ignores `setoption` for a name it does not advertise, so a
+      # build without the tuning options would give a silent, meaningless
+      # result. Fail before the match instead.
+      - name: Verify engine B advertises the options sent to it
+        if: env.TUNING_BUILD == 'ON'
+        run: |
+          set -euo pipefail
+          OUT="$(printf 'uci\nquit\n' | "$PWD/candidate/build/src/nightwing")"
+          for kv in $OPTIONS_B; do
+            name="${kv%%=*}"
+            echo "$OUT" | grep -q "^option name $name type spin" || {
+              echo "Candidate build does not advertise option '$name' (needs a commit containing src/search/tunables.h)" >&2
+              exit 1
+            }
+          done
+          echo "All requested options are advertised by the candidate build."
+
+      # Engine A = baseline, engine B = candidate: nightwing_uci_match
+      # reports the SPRT from B's side, so AcceptH1 means the candidate
+      # is better. Exit code 124 is `timeout` stopping the match at the
+      # wall-clock limit: that is an inconclusive result, not a failure.
+      # The runner catches the SIGTERM, plays no further game and prints
+      # its normal summary (tally, time_forfeits, SPRT line, a STOPPED
+      # line), so `match_result.txt` carries the full partial result.
+      # Exit code 3 is the runner reporting an engine crash/timeout.
+      - name: Run UCI match
+        run: |
+          set +e
+          CONTROL=(--depth "$DEPTH")
+          read -r CLOCK_BASE CLOCK_INC _ <<< "$CLOCK_SETTINGS"
+          if [ "$CLOCK_BASE" -gt 0 ]; then
+            CONTROL=(--base-time "$CLOCK_BASE" --increment "$CLOCK_INC")
+          elif [ "$MOVETIME_MS" -gt 0 ]; then
+            CONTROL=(--movetime "$MOVETIME_MS")
+          elif [ "$NODES" -gt 0 ]; then
+            CONTROL=(--nodes "$NODES")
+          fi
+          OPT_ARGS=()
+          for kv in $OPTIONS_B; do
+            OPT_ARGS+=(--opt-b "$kv")
+          done
+          # Games run in parallel, one colour pair per worker, each worker
+          # with its own engine processes (docs/DECISIONS.md 2026-10-30 (3)).
+          # Fixed-depth and fixed-node play does not depend on CPU speed,
+          # so every vCPU gets a worker. A real clock or a movetime does:
+          # those get half the vCPUs (hosted runners expose hyperthreads,
+          # so that is about one worker per physical core) to keep engine
+          # speed near what a lone game would see.
+          NPROC="$(nproc)"
+          CONCURRENCY="$NPROC"
+          if [ "$CLOCK_BASE" -gt 0 ] || [ "$MOVETIME_MS" -gt 0 ]; then
+            CONCURRENCY=$(( NPROC / 2 ))
+          fi
+          if [ "$CONCURRENCY" -lt 1 ]; then
+            CONCURRENCY=1
+          fi
+          echo "match concurrency: $CONCURRENCY (nproc $NPROC)"
+          # One shard: the single SPRT-stopped run of every earlier match.
+          # Several shards: each plays its share of the games on its own seed
+          # range with no early stop; the combine job pools the tallies and
+          # evaluates the SPRT once (docs/DECISIONS.md 2026-11-01 (5)).
+          GAMES="$MAX_GAMES"
+          RUN_SEED="$SEED"
+          SPRT_ARGS=(--sprt "$ELO0" "$ELO1" "$ALPHA" "$BETA")
+          if [ "$SHARDS" -gt 1 ]; then
+            GAMES=$(( (MAX_GAMES + SHARDS - 1) / SHARDS ))
+            if [ $(( GAMES % 2 )) -eq 1 ]; then
+              GAMES=$(( GAMES + 1 ))
+            fi
+            RUN_SEED=$(( SEED + SHARD * 100000 ))
+            SPRT_ARGS=()
+          fi
+          echo "shard $SHARD of $SHARDS: games $GAMES, seed $RUN_SEED"
+          timeout --signal=TERM "${TIME_LIMIT_MIN}m" \
+            ./runner/build/src/nightwing_uci_match \
+            "$PWD/baseline/build/src/nightwing" "$PWD/candidate/build/src/nightwing" \
+            --games "$GAMES" "${CONTROL[@]}" "${OPT_ARGS[@]}" \
+            --concurrency "$CONCURRENCY" \
+            --opening-plies "$OPENING_PLIES" --max-plies "$MAX_PLIES" --seed "$RUN_SEED" \
+            "${SPRT_ARGS[@]}" \
+            > match_result.txt 2> >(tee match_progress.log >&2)
+          rc=$?
+          set -e
+          echo "runner exit code: $rc"
+          {
+            echo "## UCI match: baseline vs. candidate (SPRT ${ELO0} / ${ELO1}, alpha ${ALPHA}, beta ${BETA}, ${CONTROL[*]})"
+            echo
+            echo "- baseline : \`$(git -C baseline rev-parse HEAD)\`"
+            echo "- candidate: \`$(git -C candidate rev-parse HEAD)\`"
+            if [ "$SHARDS" -gt 1 ]; then
+              echo "- shard $SHARD of $SHARDS: seed $RUN_SEED, $GAMES games, no early stop (the combined verdict is in the combine job)"
+            fi
+            if [ -n "${OPTIONS_B// /}" ]; then
+              echo "- options sent to engine B only: \`$OPTIONS_B\` (both engines built with NIGHTWING_SEARCH_TUNING=ON)"
+            fi
+            echo
+            if [ "$rc" -eq 124 ]; then
+              echo "**Stopped at the ${TIME_LIMIT_MIN}-minute limit -- inconclusive.** Partial result:"
+            fi
+            echo '```'
+            if [ -s match_result.txt ]; then
+              cat match_result.txt
+            else
+              # Fallback: no summary was written (the runner was killed
+              # before it could print one), so show the last progress lines.
+              tail -n 4 match_progress.log
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat match_result.txt
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
+            exit "$rc"
+          fi
+
+      - name: Upload match results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uci-match-results-${{ matrix.shard }}
+          path: |
+            match_result.txt
+            match_progress.log
+          retention-days: 30
+
+  # Pools the shards of a sharded run and evaluates the SPRT once on the
+  # pooled tally (nightwing_uci_match --combine, src/tuner/uci_match.h).
+  # Skipped for a single shard, whose own job already carries the verdict.
+  uci-match-combine:
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.pipeline == 'uci-match' && needs.uci-match-plan.result == 'success' && needs.uci-match-plan.outputs.shards != '1' }}
+    needs: [uci-match-plan, uci-match-test]
+    runs-on: ubuntu-26.04
+    name: UCI match combined verdict
+    timeout-minutes: 30
+    env:
+      SPRT_SETTINGS: ${{ inputs.ucimatch_sprt }}
+      SHARDS: ${{ needs.uci-match-plan.outputs.shards }}
+
+    steps:
+      - name: Checkout runner (the ref this workflow was dispatched on)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: runner
+
+      - name: Build runner
+        run: |
+          cmake -S runner -B runner/build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF
+          cmake --build runner/build --config Release --parallel --target nightwing_uci_match_cli
+
+      - name: Download the shard results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: uci-match-results-*
+          path: shards
+
+      - name: Pool the shards and evaluate the SPRT
+        run: |
+          set -euo pipefail
+          read -r ELO0 ELO1 ALPHA BETA SPRT_EXTRA <<< "$SPRT_SETTINGS"
+          for v in "${ELO0:-x}" "${ELO1:-x}" "${ALPHA:-x}" "${BETA:-x}"; do
+            if ! [[ "$v" =~ ^-?[0-9]+([.][0-9]+)?$ ]] || [ -n "${SPRT_EXTRA:-}" ]; then
+              echo "Bad ucimatch_sprt (need four numbers: elo0 elo1 alpha beta): '$SPRT_SETTINGS'" >&2
+              exit 1
+            fi
+          done
+          shopt -s nullglob
+          FILES=(shards/*/match_result.txt)
+          echo "found ${#FILES[@]} of $SHARDS shard result files"
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "no shard produced a result" >&2
+            exit 1
+          fi
+          ./runner/build/src/nightwing_uci_match --combine "$ELO0" "$ELO1" "$ALPHA" "$BETA" "${FILES[@]}" | tee combined_result.txt
+          {
+            echo "## UCI match: combined verdict (SPRT ${ELO0} / ${ELO1}, alpha ${ALPHA}, beta ${BETA})"
+            echo
+            if [ "${#FILES[@]}" -lt "$SHARDS" ]; then
+              echo "**Only ${#FILES[@]} of $SHARDS shards produced a result.**"
+              echo
+            fi
+            echo '```'
+            cat combined_result.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uci-match-combined
+          path: combined_result.txt
+          retention-days: 30
+
+  # ROADMAP.md's "Release & Packaging Infrastructure" section (added
+  # 2026-08-15), Emscripten toolchain integration item. Builds the
+  # `nightwing` UCI engine (only -- see NIGHTWING_BUILD_WASM's own doc
+  # comment, root CMakeLists.txt, for why the other 5 tools are excluded)
+  # as WebAssembly, using the official emsdk via mymindstorm/setup-emsdk
+  # -- NOT the ad hoc, dependency-conflict-forced, years-old apt package
+  # this item's own local development and testing had to fall back to in
+  # a sandbox without access to the official emsdk's own download servers
+  # (docs/SESSIONS.md, Session 158). That gap matters concretely: local
+  # testing surfaced a real cross-compile bug (BMI2/PEXT code compiling
+  # in under Emscripten, now fixed in src/CMakeLists.txt) and a real
+  # Node/fetch incompatibility (now fixed via -sWASM_ASYNC_COMPILATION=0),
+  # both already folded into the CMake config below -- but it ALSO hit a
+  # third, unresolved symptom (the compiled binary running but executing
+  # no UCI logic at all) that could not be conclusively root-caused
+  # within that session's budget, and might be specific to that one
+  # broken local toolchain rather than a real defect here. The smoke-test
+  # step below exists specifically to catch that exact failure mode (or
+  # confirm its absence) against the real, properly-obtained toolchain a
+  # CI runner gets -- this job's own output is the actual verification
+  # that toolchain-integration item needed and didn't have.
+  wasm-build:
+    name: WebAssembly build (Emscripten)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Set up Emscripten
+        uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: latest
+
+      - name: Configure CMake (wasm)
+        run: emcmake cmake -B build-wasm -DNIGHTWING_BUILD_WASM=ON -DNIGHTWING_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release .
+
+      - name: Build
+        run: cmake --build build-wasm -j$(nproc)
+
+      # This is the check that actually matters for this item: a build
+      # that merely "succeeds" (exit code 0, files produced) is not
+      # evidence the binary DOES anything -- Session 158's own local
+      # testing produced exactly such a silently-inert binary.
+      #
+      # ROADMAP.md's "Verify the wasm build against the existing UCI
+      # test suite (or an equivalent subset runnable under Node) before
+      # it's trusted as a real release asset, not just 'compiles'" item
+      # (Session 161): a single scenario (the original version of this
+      # step) only proved the loop ran at all, not that the actual UCI
+      # protocol surface worked. Porting tests/uci_tests.cpp's full
+      # Catch2 suite to run under Node is a much bigger undertaking than
+      # this item's own "or an equivalent subset" wording asks for, so
+      # this step instead runs several independent short UCI sessions,
+      # each checking ONE behavior also covered natively by
+      # tests/uci_tests.cpp (named in each comment below) -- a real,
+      # if partial, cross-check that the wasm build's UCI behavior
+      # matches the native build's, not just that it starts up.
+      - name: Verify the wasm UCI protocol surface under Node
+        working-directory: build-wasm/src
+        run: |
+          # Collects every failure instead of stopping at the first one
+          # (ROADMAP.md's sign-flip investigation and this very item's
+          # own Sessions 162-163 learned the same lesson the hard way:
+          # each real-CI round-trip here costs a full session, so a
+          # single run should report everything it can, not just the
+          # first failure, cutting the number of round-trips needed to
+          # see the full picture). FAILED accumulates short descriptions;
+          # the job still fails at the end if it's non-empty. `|| true`
+          # on the `node` invocation itself (Session 165, after a real
+          # run showed `set -e` silently killing the WHOLE script,
+          # skipping every check after the one whose `node` process
+          # crashed outright -- a wrong-output failure, caught by this
+          # function's own `if`, is NOT the same as the underlying
+          # process itself dying with a non-zero exit code, which
+          # bypasses this function's own error handling entirely via
+          # bash's own `set -e` on the assignment statement) -- a
+          # crashed check still produces empty/partial `$output`, so it
+          # correctly shows up as a normal failure below rather than
+          # silently amputating every check that would have run after it.
+          FAILED=()
+          check() {
+            local desc="$1" input="$2" pattern="$3"
+            local output
+            output="$(printf "%b" "$input" | timeout 30 node nightwing.js)" || true
+            if echo "$output" | grep -qE "$pattern"; then
+              echo "PASS: $desc"
+            else
+              echo "$output"
+              echo "::error::wasm UCI check failed: $desc (expected to match /$pattern/)"
+              FAILED+=("$desc")
+            fi
+          }
+
+          # tests/uci_tests.cpp: "'uci' command responds with id and uciok"
+          check "uci handshake" 'uci\nquit\n' '^uciok$'
+
+          # tests/uci_tests.cpp: "'isready' responds with readyok"
+          check "isready" 'isready\nquit\n' '^readyok$'
+
+          # tests/uci_tests.cpp: "'position startpos moves ...' applies
+          # the moves before searching"
+          check "position + moves + go" \
+            'position startpos moves e2e4 e7e5\ngo depth 3\nquit\n' \
+            '^bestmove [a-h][1-8][a-h][1-8]'
+
+          # tests/uci_tests.cpp: "'position fen ...' for an already-
+          # checkmated position returns bestmove 0000"
+          check "checkmate position" \
+            'position fen rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3\ngo depth 3\nquit\n' \
+            '^bestmove 0000$'
+
+          # Diagnostic only, not from tests/uci_tests.cpp: Session 163's
+          # real CI run showed `bestmove` printing correctly but NO
+          # `info` lines at all from an ordinary `go depth 3` -- both are
+          # documented (src/uci/uci.cpp) as written from the SAME
+          # background search thread through the SAME mutex-protected
+          # stream, which makes that asymmetry genuinely puzzling rather
+          # than something this project has a confident fix for yet
+          # (docs/ROADMAP.md has the full writeup). This check exists to
+          # narrow the next real CI result down precisely -- "zero info
+          # lines ever" vs. "info lines exist but something about their
+          # content/count is wrong" are different bugs with different
+          # fixes, and the MultiPV check two lines down can't tell them
+          # apart on its own.
+          # RESOLVED (Session 166): the "puzzle" was never a wasm bug.
+          # start_go() (src/uci/uci.cpp) consults the opening book
+          # (src/book/book.h) BEFORE any search thread exists, and
+          # `position startpos` is book-covered -- a book hit prints
+          # `bestmove` immediately with no search and therefore no
+          # `info` lines, natively and under wasm alike (reproduced
+          # natively). This check and the MultiPV one below therefore
+          # use a deliberately out-of-book position (the standard
+          # "Kiwipete" perft position, CPW) so a real search runs.
+          check "any info line appears during an ordinary search" \
+            'position fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1\ngo depth 3\nquit\n' \
+            '^info '
+
+          # tests/uci_tests.cpp: "'setoption name MultiPV value N'
+          # followed by 'go' emits N distinct 'multipv' lines"
+          check "MultiPV 3" \
+            'setoption name MultiPV value 3\nposition fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1\ngo depth 3\nquit\n' \
+            'multipv 3'
+
+          # tests/uci_tests.cpp: "an out-of-range 'setoption name Hash
+          # value ...' is clamped, not rejected"
+          check "out-of-range Hash is clamped, not rejected" \
+            'setoption name Hash value 999999\nisready\nquit\n' \
+            '^readyok$'
+
+          # tests/uci_tests.cpp: "'ucinewgame' resets to the starting
+          # position"
+          check "ucinewgame + go" \
+            'position startpos moves e2e4\nucinewgame\ngo depth 2\nquit\n' \
+            '^bestmove [a-h][1-8][a-h][1-8]'
+
+          # tests/uci_tests.cpp: "unrecognized commands are silently
+          # ignored, not fatal"
+          check "malformed input doesn't break later commands" \
+            'not a real uci command\nisready\nquit\n' \
+            '^readyok$'
+
+          if [ ${#FAILED[@]} -eq 0 ]; then
+            echo "All wasm UCI protocol checks passed."
+          else
+            echo "::error::${#FAILED[@]} wasm UCI check(s) failed: ${FAILED[*]}"
+            exit 1
+          fi
+
+      # ROADMAP.md's "Standalone `nightwing.min.js`" item (Session 169):
+      # a second, separate build of the same wasm target with
+      # NIGHTWING_WASM_SINGLE_FILE=ON (wasm inlined as base64 in one JS
+      # file). Its own build directory keeps the two-file build above
+      # untouched.
+      - name: Configure CMake (wasm, single file)
+        run: emcmake cmake -B build-wasm-single -DNIGHTWING_BUILD_WASM=ON -DNIGHTWING_WASM_SINGLE_FILE=ON -DNIGHTWING_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release .
+
+      - name: Build (wasm, single file)
+        run: cmake --build build-wasm-single -j$(nproc)
+
+      # What makes this bundle worth shipping is that ONE file runs with
+      # no asset-path configuration, so this step copies it ALONE into an
+      # otherwise empty directory (no `.wasm`, no `nightwing.js`) and
+      # runs it from there. The `go` checks matter most: every `go`
+      # starts a pthread worker, which re-loads this same file as its
+      # worker script, so they exercise the inlined-wasm + threads
+      # combination rather than assuming it works. The checks reuse the
+      # out-of-book Kiwipete position (see the `info`-line check above)
+      # so a real search runs.
+      - name: Verify the single-file bundle runs standalone
+        run: |
+          set -u
+          test ! -e build-wasm-single/src/nightwing.wasm || { echo "::error::single-file build still emitted a separate .wasm"; exit 1; }
+          test -f build-wasm-single/src/nightwing.min.js || { echo "::error::nightwing.min.js was not produced"; exit 1; }
+          ls -l build-wasm-single/src/nightwing.min.js
+          echo "line count (informational, minification check): $(wc -l < build-wasm-single/src/nightwing.min.js)"
+          rm -rf /tmp/dropin && mkdir /tmp/dropin
+          cp build-wasm-single/src/nightwing.min.js /tmp/dropin/
+          cd /tmp/dropin
+          ls
+          FAILED=()
+          check() {
+            local desc="$1" input="$2" pattern="$3"
+            local output
+            output="$(printf "%b" "$input" | timeout 60 node nightwing.min.js)" || true
+            if echo "$output" | grep -qE "$pattern"; then
+              echo "PASS: $desc"
+            else
+              echo "$output"
+              echo "::error::single-file wasm check failed: $desc (expected to match /$pattern/)"
+              FAILED+=("$desc")
+            fi
+          }
+          check "uci handshake" 'uci\nquit\n' '^uciok$'
+          check "isready" 'isready\nquit\n' '^readyok$'
+          check "real search emits info lines (worker thread from single file)" \
+            'position fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1\ngo depth 3\nquit\n' \
+            '^info '
+          check "search ends with a bestmove" \
+            'position fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1\ngo depth 3\nquit\n' \
+            '^bestmove [a-h][1-8][a-h][1-8]'
+          check "OwnBook false forces a real search from startpos" \
+            'setoption name OwnBook value false\nposition startpos\ngo depth 3\nquit\n' \
+            '^info '
+          check "out-of-range Hash is clamped, not rejected" \
+            'setoption name Hash value 99999\nisready\nquit\n' \
+            '^readyok$'
+          if [ ${#FAILED[@]} -eq 0 ]; then
+            echo "All single-file wasm checks passed."
+          else
+            echo "::error::${#FAILED[@]} single-file wasm check(s) failed: ${FAILED[*]}"
+            exit 1
+          fi
+
+      # Both wasm builds are staged into one flat directory so the
+      # artifact has a predictable layout (upload-artifact otherwise
+      # preserves the common-ancestor path of its inputs, which would
+      # bury these under build-*/src/). The release job below downloads
+      # this artifact. `nightwing.js` finds `nightwing.wasm` by that exact
+      # filename (Emscripten's glue), so those two keep their names.
+      - name: Stage wasm artifacts
+        run: |
+          mkdir -p wasm-assets
+          cp build-wasm/src/nightwing.js build-wasm/src/nightwing.wasm wasm-assets/
+          cp build-wasm-single/src/nightwing.min.js wasm-assets/
+          ls -l wasm-assets
+
+      - name: Upload wasm artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightwing-wasm
+          path: wasm-assets/
+          if-no-files-found: error
+
+  # ROADMAP.md's "Release & Packaging Infrastructure" section (added
+  # 2026-08-15): a rolling `latest` GitHub Release, re-published on every
+  # green push to `main`, carrying the 3 Release-config native binaries as
+  # assets. Gated with `needs: build-and-test` -- a job-level `needs:` on a
+  # matrixed job waits for EVERY leg of that matrix (all 6: 3 OS x
+  # Release/Debug) to finish, not just the Release ones, which is what
+  # "gated with needs: on all 6 existing build+test matrix jobs" (this
+  # item's own ROADMAP text) actually means in GitHub Actions terms -- a
+  # second job name to depend on isn't needed or possible here, since
+  # build-and-test is already one job with 6 matrix legs, not 6 jobs.
+  # `if:` restricts this to real pushes to `main`, never PRs (a PR's own
+  # build-and-test legs still run and gate merge as normal; they just
+  # don't trigger a release) and never the four `workflow_dispatch`
+  # pipelines above (those are data-generation/verification runs, not
+  # release-worthy commits by themselves).
+  release:
+    # Also gated on `wasm-build` (Session 169): the wasm files are now
+    # release assets, and ROADMAP.md requires the wasm build to be
+    # verified before it is trusted as one. A failing wasm build
+    # therefore blocks publishing (the native binaries included).
+    needs: [build-and-test, wasm-build, avx2-build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    name: Publish rolling "latest" release
+    permissions:
+      contents: write
+    # `gh` resolves which repo to talk to from an explicit `GH_REPO`/`-R`
+    # first, falling back to inferring it from the current directory's git
+    # remote only if that's absent -- this job has no `actions/checkout`
+    # step (it only ever touches downloaded artifacts, never the repo's
+    # source), so there is no `.git` directory to infer from, which is
+    # exactly what broke the first real run of this job (see
+    # docs/SESSIONS.md, Session 157: `gh release delete`/`gh release
+    # create` both failed with "fatal: not a git repository"). Setting
+    # `GH_REPO` here, once, covers every `gh` call in every step below
+    # without adding a checkout step this job doesn't otherwise need.
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Needed only to read the project's version number out of
+      # CMakeLists.txt for the versioned-release tag below -- sparse
+      # checkout of just that one file keeps this fast and avoids
+      # pulling the whole repo into a job that otherwise never touches
+      # source (it only handles downloaded binaries and calls `gh`).
+      - name: Checkout CMakeLists.txt (for version number)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          sparse-checkout: |
+            CMakeLists.txt
+            README.md
+            LICENSE
+          sparse-checkout-cone-mode: false
+
+      - name: Download Linux binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightwing-binary-Linux
+          path: linux-binary
+
+      - name: Download macOS binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightwing-binary-macOS
+          path: macos-binary
+
+      - name: Download Windows binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightwing-binary-Windows
+          path: windows-binary
+
+      - name: Download Linux AVX2 binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightwing-binary-Linux-avx2
+          path: linux-avx2-binary
+
+      - name: Download Windows AVX2 binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightwing-binary-Windows-avx2
+          path: windows-avx2-binary
+
+      - name: Download wasm files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightwing-wasm
+          path: wasm-files
+
+      # Consistently-named release assets (this item's own ROADMAP text),
+      # distinct from the upload-artifact names above -- those only ever
+      # need to be unique per matrix leg for this workflow's own internal
+      # upload/download round-trip; these are the public, permanent names
+      # an end user downloads from the repo's Releases page.
+      - name: Rename binaries to their release-asset names
+        run: |
+          mkdir -p release-assets
+          cp linux-binary/nightwing release-assets/nightwing-linux
+          cp macos-binary/nightwing release-assets/nightwing-macos
+          cp windows-binary/nightwing.exe release-assets/nightwing-windows.exe
+          chmod +x release-assets/nightwing-linux release-assets/nightwing-macos
+          # AVX2 (x86-64-v3) builds for Haswell-or-newer x86-64 CPUs (Session 254).
+          cp linux-avx2-binary/nightwing release-assets/nightwing-linux-avx2
+          cp windows-avx2-binary/nightwing.exe release-assets/nightwing-windows-avx2.exe
+          chmod +x release-assets/nightwing-linux-avx2
+          # README and licence travel with the binaries (engine testers and
+          # tournament organizers get the UCI options and originality note).
+          cp README.md LICENSE release-assets/
+          # wasm assets keep their build names: nightwing.js loads
+          # nightwing.wasm by that exact filename, so the pair must
+          # stay together; nightwing.min.js is the standalone bundle.
+          cp wasm-files/nightwing.js wasm-files/nightwing.wasm wasm-files/nightwing.min.js release-assets/
+          # SHA-256 checksums of every asset (not of the checksum file itself).
+          (cd release-assets && sha256sum * > SHA256SUMS)
+          ls -l release-assets
+
+      # `gh release`, not a third-party publishing action: it's
+      # preinstalled and pre-authenticated (via GITHUB_TOKEN, which the
+      # `contents: write` permission above grants release-publishing
+      # rights to) on every GitHub-hosted runner, so there's no extra
+      # action version to pin/trust for something this simple. Deleting
+      # any previous `latest` release/tag first (rather than trying to
+      # update one in place) is what makes this a genuine ROLLING
+      # release: `gh release create` alone would fail on the second and
+      # every subsequent run once the `latest` tag already exists.
+      # `|| true` only covers the very first-ever run of this job, where
+      # no `latest` release exists yet to delete -- `gh release delete`
+      # exiting non-zero in that one case is expected, not a real
+      # failure, and must not fail the step.
+      - name: Delete previous "latest" release (if any)
+        run: gh release delete latest --yes --cleanup-tag || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish "latest" release
+        run: |
+          gh release create latest release-assets/* \
+            --title "Nightwing (rolling latest)" \
+            --notes "Automatically published from commit ${{ github.sha }} on $(date -u +'%Y-%m-%d %H:%M UTC'). This is a rolling release: it always reflects the latest green build on main, not a fixed version. Assets: nightwing-linux, nightwing-macos and nightwing-windows.exe are portable builds; nightwing-linux-avx2 and nightwing-windows-avx2.exe are AVX2 (x86-64-v3) builds for Haswell-or-newer x86-64 CPUs and are faster there. Verify downloads against SHA256SUMS." \
+            --target "${{ github.sha }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # A second, DISTINCT release alongside "latest" above: an
+      # immutable, uniquely-tagged versioned release, created fresh every
+      # time (never deleted/overwritten, unlike "latest") so past builds
+      # stay individually downloadable and referenceable by tag.
+      #
+      # Tag format: `vX.Y.Z`, the run number N (`github.run_number`, a
+      # plain integer, unique and strictly increasing for every run of
+      # this workflow) written as X = N / 100 (whole number, no upper
+      # limit), Y = tens digit, Z = ones digit. Run 663 is `v6.6.3`; run
+      # 1019 is `v10.1.9`. Each tag is distinct because N never repeats.
+      #
+      # CMakeLists.txt applies the same rule to GITHUB_RUN_NUMBER (set
+      # automatically in every job) when building, so the binaries'
+      # UCI `id name` string reads `Nightwing 6.6.3` and matches this
+      # tag.
+      - name: Compute version tag
+        id: version
+        run: |
+          N=${{ github.run_number }}
+          echo "tag=v$((N / 100)).$(((N / 10) % 10)).$((N % 10))" >> "$GITHUB_OUTPUT"
+
+      # No delete-first step here (unlike "latest" above) -- this tag is
+      # unique by construction (run_number never repeats), so `gh
+      # release create` on it can never collide with a prior run.
+      - name: Publish versioned release
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" release-assets/* \
+            --title "Nightwing ${{ steps.version.outputs.tag }}" \
+            --notes "Commit ${{ github.sha }}, built $(date -u +'%Y-%m-%d %H:%M UTC'). This is an immutable, uniquely-tagged release; see the 'latest' release for the rolling always-current build instead. Assets: nightwing-linux, nightwing-macos and nightwing-windows.exe are portable builds; nightwing-linux-avx2 and nightwing-windows-avx2.exe are AVX2 (x86-64-v3) builds for Haswell-or-newer x86-64 CPUs and are faster there. Verify downloads against SHA256SUMS." \
+            --target "${{ github.sha }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Lazy SMP thread-scaling report (ROADMAP.md speed plan item 4, Session 272).
+  # The development sandbox has a single CPU core, so scaling at 2 and 4
+  # threads can only be measured on a multi-core runner. Dispatch with
+  # pipeline = thread-scaling; it searches four fixed positions to a fixed
+  # depth at 1, 2 and 4 threads (tests/scripts/thread_scaling.py) and prints
+  # time-to-depth speedups in the job log. A report, not a pass/fail test.
+  thread-scaling:
+    name: Thread scaling (time-to-depth at 1, 2 and 4 threads)
+    runs-on: ubuntu-26.04
+    if: github.event_name == 'workflow_dispatch' && inputs.pipeline == 'thread-scaling'
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Configure CMake (Release)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNIGHTWING_BUILD_TESTS=OFF
+      - name: Build engine
+        run: cmake --build build --config Release --parallel --target nightwing
+      - name: Report runner CPU
+        run: |
+          nproc
+          lscpu | head -20
+      - name: Measure thread scaling
+        run: python3 tests/scripts/thread_scaling.py build/src/nightwing --threads 1,2,4 --depth 15 --hash 128 --timeout 900
