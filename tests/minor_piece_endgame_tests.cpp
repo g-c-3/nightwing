@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/minor_piece_endgame_tests.cpp
 //
 // Unit tests for src/eval/minor_piece_endgame.h's

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/perft_tests.cpp
 //
 // Perft node-count tests against the standard reference positions and

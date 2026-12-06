@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/uci_tests.cpp
 //
 // Unit tests for src/uci/uci.h — Phase 2's basic UCI loop. Drives

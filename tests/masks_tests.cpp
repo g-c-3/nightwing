@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/masks_tests.cpp
 //
 // Unit tests for src/board/masks.h — knight/king/pawn attack table

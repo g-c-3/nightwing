@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/board/move.cpp
 //
 // See move.h. Only non-trivial function is to_uci(), a debug/UCI-I-O

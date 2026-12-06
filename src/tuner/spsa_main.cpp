@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/tuner/spsa_main.cpp
 //
 // nightwing_spsa: runs SPSA (spsa.h) over one eval table using fixed-depth

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/tuner/spsa.cpp
 //
 // SPSA optimizer core. See spsa.h for the algorithm, gain schedules,

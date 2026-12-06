@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/tuner/uci_match.cpp
 //
 // Implementation of the two-process UCI-vs-UCI match runner declared in

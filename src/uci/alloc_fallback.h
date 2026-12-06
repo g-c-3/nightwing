@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // Header-only halve-and-retry allocation policy shared by the UCI layer's
 // persistent transposition table. Kept separate from uci.cpp so the policy
 // can be unit-tested with an injected failing allocator instead of having

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/space_tests.cpp
 //
 // Unit tests for src/eval/space.h (ROADMAP.md Phase 5's "Space

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/incremental_eval_tests.cpp
 //
 // Unit tests for src/eval/incremental.h (compute_material_psqt(),

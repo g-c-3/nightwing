@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/tuner/selfplay_main.cpp
 //
 // Nightwing selfplay: a small standalone tool that runs

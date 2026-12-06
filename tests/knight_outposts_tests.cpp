@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/knight_outposts_tests.cpp
 //
 // Unit tests for src/eval/knight_outposts.h (ROADMAP.md Phase 5's

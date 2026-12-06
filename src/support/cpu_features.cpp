@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/support/cpu_features.cpp
 //
 // See cpu_features.h for contract. Detection uses compiler-provided

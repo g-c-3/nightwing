@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/main.cpp
 //
 // Nightwing entry point. Runs the mandatory board-subsystem startup

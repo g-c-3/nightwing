@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/board/masks.cpp
 //
 // See masks.h. Straightforward per-square delta walks, same style as the

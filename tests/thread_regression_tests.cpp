@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/thread_regression_tests.cpp
 //
 // Structural tests for the two small capabilities this session added

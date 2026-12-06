@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/tuner/match_main.cpp
 //
 // Nightwing match: reads a tuned MaterialWeights from stdin (in

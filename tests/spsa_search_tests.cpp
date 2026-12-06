@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/spsa_search_tests.cpp
 //
 // Tests for src/tuner/spsa_search.h/.cpp (SPSA binding for search constants,

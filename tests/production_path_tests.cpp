@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/production_path_tests.cpp
 //
 // ROADMAP.md "Audit fixed-depth vs. production-path test coverage"

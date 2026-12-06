@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/spsa_tests.cpp
 //
 // Unit tests for src/tuner/spsa.h/.cpp (ROADMAP.md "SPSA tuner" item).

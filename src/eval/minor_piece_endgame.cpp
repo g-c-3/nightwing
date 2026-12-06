@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/eval/minor_piece_endgame.cpp
 //
 // See minor_piece_endgame.h for the constants this file applies (all

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/tune_tests.cpp
 //
 // Unit tests for src/tuner/tune.h/.cpp — the "gradient descent" half of

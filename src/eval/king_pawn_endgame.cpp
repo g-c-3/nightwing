@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/eval/king_pawn_endgame.cpp
 //
 // See king_pawn_endgame.h, where the four kXxx Score constants this

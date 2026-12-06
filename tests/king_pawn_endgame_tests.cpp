@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/king_pawn_endgame_tests.cpp
 //
 // Unit tests for src/eval/king_pawn_endgame.h's king_pawn_endgame_value()

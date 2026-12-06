@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/mobility_tests.cpp
 //
 // Unit tests for src/eval/mobility.h (ROADMAP.md Phase 5's "Mobility

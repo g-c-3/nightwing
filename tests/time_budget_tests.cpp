@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/time_budget_tests.cpp
 //
 // Unit tests for src/uci/time_budget.h (Session 222 time-management

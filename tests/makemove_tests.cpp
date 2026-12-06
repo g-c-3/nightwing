@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/makemove_tests.cpp
 //
 // Unit tests for Position::make_move()/unmake_move() (board.h/.cpp).

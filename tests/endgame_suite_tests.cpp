@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/endgame_suite_tests.cpp
 //
 // ROADMAP.md Phase 6's "Dedicated endgame test suite" item: "curated

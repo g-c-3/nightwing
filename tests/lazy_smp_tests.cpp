@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/lazy_smp_tests.cpp
 //
 // Lazy SMP-specific tests (ROADMAP.md Phase 7, search.h's

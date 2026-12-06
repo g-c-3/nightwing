@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/eval/piece_bonuses.cpp
 //
 // See piece_bonuses.h.

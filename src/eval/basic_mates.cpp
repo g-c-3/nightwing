@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/eval/basic_mates.cpp
 //
 // See basic_mates.h for the overall scope. Two sub-terms, dispatched

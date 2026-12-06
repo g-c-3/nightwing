@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/board/board.cpp
 //
 // See board.h. Implements the standard starting position factory, the

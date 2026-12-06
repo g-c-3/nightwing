@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/attacks_tests.cpp
 //
 // Verifies rook/bishop/queen magic-bitboard attack generation against an

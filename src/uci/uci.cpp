@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/uci/uci.cpp
 //
 // Deliberately out of scope for Phase 2's "basic UCI loop" (revisit

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/tuner/spsa_eval.cpp
 //
 // See spsa_eval.h for scope and design.

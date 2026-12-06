@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/book_tests.cpp
 //
 // Unit tests for src/book/book.h (ROADMAP.md's optional "small curated

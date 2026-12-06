@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/pondering_tests.cpp
 //
 // Pondering-specific tests (ROADMAP.md Phase 7). Two layers, each

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/king_safety_tests.cpp
 //
 // Unit tests for src/eval/king_safety.h (ROADMAP.md Phase 5's "King

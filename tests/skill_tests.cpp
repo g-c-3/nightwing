@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/skill_tests.cpp
 //
 // Unit tests for src/search/skill.h/.cpp -- ROADMAP.md Phase 8's

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/threats_tests.cpp
 //
 // Unit tests for src/eval/threats.h (ROADMAP.md Phase 5's "Threats

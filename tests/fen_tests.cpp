@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/fen_tests.cpp
 //
 // Unit tests for src/board/fen.h — the parser/serializer itself, as

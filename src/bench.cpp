@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/bench.cpp
 //
 // Nightwing bench: a tiny standalone tool that runs perft_bulk() (see

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/board/bitboard.cpp
 //
 // See bitboard.h. Everything performance-sensitive is header-only

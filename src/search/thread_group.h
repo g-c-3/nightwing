@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // Exception-safe owner for the Lazy SMP helper threads.
 #ifndef NIGHTWING_SEARCH_THREAD_GROUP_H
 #define NIGHTWING_SEARCH_THREAD_GROUP_H

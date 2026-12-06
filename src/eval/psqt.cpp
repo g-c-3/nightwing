@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/eval/psqt.cpp
 //
 // Attribution: all table values below are Tomasz Michniewski's

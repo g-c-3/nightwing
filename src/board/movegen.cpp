@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/board/movegen.cpp
 //
 // See movegen.h for the algorithm outline and attribution note.

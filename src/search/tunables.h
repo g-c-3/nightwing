@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/search/tunables.h
 //
 // Runtime-settable search constants for SPSA tuning (ROADMAP.md, "SPSA

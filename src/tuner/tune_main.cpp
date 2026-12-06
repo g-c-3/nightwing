@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/tuner/tune_main.cpp
 //
 // Nightwing tune: reads a training-data file (tuner::write_training_data()'s

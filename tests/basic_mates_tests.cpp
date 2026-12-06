@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/basic_mates_tests.cpp
 //
 // Unit tests for src/eval/basic_mates.h's basic_mate_value()

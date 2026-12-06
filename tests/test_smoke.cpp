@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/test_smoke.cpp
 //
 // Phase 0 smoke test: confirms Catch2 is wired up and nightwing_lib links

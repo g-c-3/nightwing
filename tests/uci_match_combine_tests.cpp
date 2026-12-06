@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/uci_match_combine_tests.cpp
 //
 // Unit tests for combine_uci_match_summaries() (src/tuner/uci_match.h), the

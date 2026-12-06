@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/bench_tests.cpp
 //
 // Regression bench (ROADMAP.md Phase 4's last item): a small, fixed set

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/book/book.cpp
 //
 // See book.h for the overall design. curated_lines() below is the

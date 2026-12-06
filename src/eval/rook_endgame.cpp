@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // src/eval/rook_endgame.cpp
 //
 // See rook_endgame.h for the overall scope (including why Vancura

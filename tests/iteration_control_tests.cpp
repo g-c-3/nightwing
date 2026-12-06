@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/iteration_control_tests.cpp
 //
 // Unit tests for src/search/iteration_control.h (Session 224): the pure rule

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/tunables_tests.cpp
 //
 // SPSA search-constant tuning build (ROADMAP.md "SPSA tuner" step (2b);

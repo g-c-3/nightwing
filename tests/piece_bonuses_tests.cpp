@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/piece_bonuses_tests.cpp
 //
 // Unit tests for src/eval/piece_bonuses.h (ROADMAP.md Phase 5's

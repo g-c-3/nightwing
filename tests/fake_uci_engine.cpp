@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/fake_uci_engine.cpp
 //
 // A deliberately misbehaving UCI "engine" used only by

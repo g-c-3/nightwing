@@ -120,20 +120,31 @@ nightwing/
 │                            pipelines available via manual dispatch)
 ├── CMakeLists.txt        — root build configuration (options: see Building above)
 ├── .gitignore            — build directories, compiled objects, editor/OS files
+├── THIRD_PARTY_NOTICES.md — credits and third-party license notices
 └── LICENSE               — GNU GPL v3 or later (GPL-3.0-or-later)
 ```
 
 ## Attribution
 
-Nightwing is written from scratch — no code is copied from any other
-engine. Where a well-known technique or idea (from Stockfish's classical
-codebase, Ethereal, or the Chess Programming Wiki) informs an
-implementation, the corresponding source file's own comments credit it
-specifically.
+Nightwing is an original implementation: no source code is copied from any
+other engine. It does build on published ideas and data, which are credited
+here and in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md):
+
+- **Piece-square tables and material values** are Tomasz Michniewski's
+  "Simplified Evaluation Function" (Chess Programming Wiki), used as the
+  baseline for tuning.
+- **Search and evaluation techniques** come from the Chess Programming Wiki
+  and from ideas also found in Stockfish's classical engine and Ethereal
+  (both GPL). Only the ideas are used, not their code. Individual source
+  files credit specific techniques in their comments.
+- **Tuning methods:** Texel's tuning method (Peter Osterlund) and SPSA.
+- **Testing and builds:** Catch2 (BSL-1.0, downloaded at build time for the
+  test suite only, not part of the engine binaries) and Emscripten (for the
+  WebAssembly build).
 
 ## Author
 
-Gokul Chandar, CBE, TN, IN
+Gokul Chandar
 
 ## License
 

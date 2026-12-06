@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/trapped_pieces_tests.cpp
 //
 // Unit tests for src/eval/trapped_pieces.h (ROADMAP.md Phase 5's

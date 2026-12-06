@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/persistent_tt_tests.cpp
 //
 // Tests for the `external_tt` parameter added to search_fixed_depth()/

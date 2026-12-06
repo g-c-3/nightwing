@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/search_tests.cpp
 //
 // Unit tests for src/search/search.h — Phase 2's fixed-depth alpha-beta

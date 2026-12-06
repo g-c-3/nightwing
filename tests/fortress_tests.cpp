@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Gokul Chandar
 // tests/fortress_tests.cpp
 //
 // Unit tests for src/eval/fortress.h's fortress_value() (ROADMAP.md
