@@ -68,9 +68,3 @@ tools it builds on.
 - The CI workflows use third-party GitHub Actions (checkout, artifact
   upload/download, vs-shell, setup-emsdk), pinned by commit. They run on
   GitHub's runners and are not distributed with Nightwing.
-
-## Name
-
-"Nightwing" is also the name of a well-known fictional character. The GPL
-covers the source code, not the project name. Check the name for conflicts
-before commercial use or a wide launch.
