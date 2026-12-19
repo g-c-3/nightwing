@@ -1718,7 +1718,9 @@ jobs:
           # wasm assets keep their build names: nightwing.js loads
           # nightwing.wasm by that exact filename, so the pair must
           # stay together; nightwing.min.js is the standalone bundle.
+          # nightwing-st.js and nightwing-st.wasm are the no-threads flavour (same rule: the pair stays together).
           cp wasm-files/nightwing.js wasm-files/nightwing.wasm wasm-files/nightwing.min.js release-assets/
+          cp wasm-files/nightwing-st.js wasm-files/nightwing-st.wasm release-assets/
           # SHA-256 checksums of every asset (not of the checksum file itself).
           (cd release-assets && sha256sum * > SHA256SUMS)
           ls -l release-assets
