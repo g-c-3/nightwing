@@ -262,17 +262,29 @@ if(NIGHTWING_BUILD_WASM)
     # threads) remains UNTESTED under this pool size and is not addressed
     # this session -- scoped out deliberately, not forgotten; revisit the
     # pool size if that's ever actually wanted under wasm.
-    target_compile_options(nightwing_lib PUBLIC "-pthread")
-    target_link_options(nightwing_lib PUBLIC "-pthread")
+    if(NIGHTWING_WASM_NO_THREADS)
+        # No pthreads at all (see the option's comment in the top-level CMakeLists.txt): no `-pthread`, no worker
+        # pool, no shared memory. `go` searches inline (NIGHTWING_SYNCHRONOUS_GO). Because there are no pthread
+        # workers to re-load the glue script, the glue can target browsers too.
+        target_compile_definitions(nightwing_lib PUBLIC NIGHTWING_SYNCHRONOUS_GO)
+        set_target_properties(nightwing PROPERTIES OUTPUT_NAME "nightwing-st")
+        set(NIGHTWING_WASM_ENV "web,worker,node")
+        set(NIGHTWING_WASM_POOL "")
+    else()
+        target_compile_options(nightwing_lib PUBLIC "-pthread")
+        target_link_options(nightwing_lib PUBLIC "-pthread")
+        set(NIGHTWING_WASM_ENV "node")
+        set(NIGHTWING_WASM_POOL "-sPTHREAD_POOL_SIZE=4")
+    endif()
     set_target_properties(nightwing PROPERTIES SUFFIX ".js")
     target_link_options(nightwing PRIVATE
-        "-sENVIRONMENT=node"
+        "-sENVIRONMENT=${NIGHTWING_WASM_ENV}"
         "-sEXIT_RUNTIME=1"
         "-sALLOW_MEMORY_GROWTH=1"
         "-sWASM_ASYNC_COMPILATION=0"
         "-sSTACK_SIZE=8388608"
         "-sASSERTIONS=1"
-        "-sPTHREAD_POOL_SIZE=4"
+        ${NIGHTWING_WASM_POOL}
     )
     # NIGHTWING_WASM_SINGLE_FILE (ROADMAP.md "Standalone `nightwing.min.js`"
     # item, Session 169): `-sSINGLE_FILE=1` makes Emscripten embed the

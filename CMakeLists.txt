@@ -73,6 +73,18 @@ option(NIGHTWING_WASM_SINGLE_FILE "With NIGHTWING_BUILD_WASM: emit one self-cont
 if(NIGHTWING_WASM_SINGLE_FILE AND NOT NIGHTWING_BUILD_WASM)
     message(FATAL_ERROR "Nightwing: NIGHTWING_WASM_SINGLE_FILE requires NIGHTWING_BUILD_WASM=ON (there is no wasm binary to inline in a native build).")
 endif()
+# NIGHTWING_WASM_NO_THREADS: a second wasm flavour with no threads and no shared memory, so it runs where threaded
+# WebAssembly cannot: the Android System WebView and any page that is not cross-origin isolated. Every `go` then
+# searches right inside the thread that read the command (NIGHTWING_SYNCHRONOUS_GO in src/uci/uci.cpp): `stop` and
+# `ponder` do not apply, `Threads` must stay 1, and a host uses `go movetime` / `depth` / `nodes`. Emitted as
+# `nightwing-st.js` + `nightwing-st.wasm`; the Emscripten glue then also supports browsers (web, worker, node).
+option(NIGHTWING_WASM_NO_THREADS "With NIGHTWING_BUILD_WASM: build the no-threads flavour (nightwing-st.js / nightwing-st.wasm) that needs no SharedArrayBuffer" OFF)
+if(NIGHTWING_WASM_NO_THREADS AND NOT NIGHTWING_BUILD_WASM)
+    message(FATAL_ERROR "Nightwing: NIGHTWING_WASM_NO_THREADS requires NIGHTWING_BUILD_WASM=ON")
+endif()
+if(NIGHTWING_WASM_NO_THREADS AND NIGHTWING_WASM_SINGLE_FILE)
+    message(FATAL_ERROR "Nightwing: NIGHTWING_WASM_NO_THREADS and NIGHTWING_WASM_SINGLE_FILE are separate builds; configure one at a time")
+endif()
 if(NIGHTWING_BUILD_WASM)
     # Debug (target attribute is $<CONFIG:Debug> in per-file overrides
     # below) is untested under Emscripten's own sanitizer support and not

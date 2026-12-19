@@ -1568,6 +1568,24 @@ jobs:
             exit 1
           fi
 
+      # The no-threads flavour (NIGHTWING_WASM_NO_THREADS): the Android System WebView cannot run threaded
+      # WebAssembly (no SharedArrayBuffer, not cross-origin isolated), so the app needs a build without threads.
+      - name: Configure CMake (wasm, no threads)
+        run: emcmake cmake -B build-wasm-st -DNIGHTWING_BUILD_WASM=ON -DNIGHTWING_WASM_NO_THREADS=ON -DNIGHTWING_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release .
+
+      - name: Build (wasm, no threads)
+        run: cmake --build build-wasm-st -j$(nproc)
+
+      - name: Smoke test the no-threads wasm build under Node
+        run: |
+          set -e
+          ls -l build-wasm-st/src/nightwing-st.js build-wasm-st/src/nightwing-st.wasm
+          printf 'uci\nisready\nposition startpos moves e2e4 e7e5\ngo movetime 300\n' | node build-wasm-st/src/nightwing-st.js > st.out 2> st.err || true
+          cat st.out
+          grep -q '^uciok' st.out || { echo "::error::no-threads wasm build printed no uciok"; cat st.err; exit 1; }
+          grep -q '^bestmove ' st.out || { echo "::error::no-threads wasm build printed no bestmove"; cat st.err; exit 1; }
+          printf 'uci\nisready\nposition fen 6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1\ngo movetime 300\n' | node build-wasm-st/src/nightwing-st.js | grep -q 'bestmove d1d8' || { echo "::error::no-threads wasm build missed the mate in one"; exit 1; }
+
       # Both wasm builds are staged into one flat directory so the
       # artifact has a predictable layout (upload-artifact otherwise
       # preserves the common-ancestor path of its inputs, which would
@@ -1579,6 +1597,7 @@ jobs:
           mkdir -p wasm-assets
           cp build-wasm/src/nightwing.js build-wasm/src/nightwing.wasm wasm-assets/
           cp build-wasm-single/src/nightwing.min.js wasm-assets/
+          cp build-wasm-st/src/nightwing-st.js build-wasm-st/src/nightwing-st.wasm wasm-assets/
           ls -l wasm-assets
 
       - name: Upload wasm artifacts

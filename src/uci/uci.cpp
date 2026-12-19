@@ -1418,7 +1418,7 @@ void start_go(Position& pos, const std::vector<std::uint64_t>& game_history,
     std::mutex* out_mutex_ptr = &out_mutex;
 
     try {
-    go.thread = std::thread([&out, out_mutex_ptr, go_pos, go_history, num_threads, hash_size_mb,
+    auto go_body = [&out, out_mutex_ptr, go_pos, go_history, num_threads, hash_size_mb,
                               search_multi_pv, budget, skill_level, contempt_cp, stop_ptr,
                               suppress_ptr, tt_ptr, skill_rng_ptr]() mutable {
       run_search_thread_guarded(out, *out_mutex_ptr, *suppress_ptr, go_pos, [&]() {
@@ -1489,7 +1489,15 @@ void start_go(Position& pos, const std::vector<std::uint64_t>& game_history,
         out << '\n';
         out.flush();
       });
-    });
+    };
+#ifdef NIGHTWING_SYNCHRONOUS_GO
+    // No threads available (a browser WebView cannot run threaded WebAssembly): search right here, on the
+    // thread that read `go`. Nothing can interrupt it, so `stop` and `ponder` do not apply; the GUI uses
+    // `go movetime` / `go depth` / `go nodes` and takes the bestmove when the search ends.
+    go_body();
+#else
+    go.thread = std::thread(std::move(go_body));
+#endif
     } catch (const std::system_error&) {
         // The OS refused to create the search thread (resource limits):
         // answer the GUI instead of letting the exception abort the engine.
