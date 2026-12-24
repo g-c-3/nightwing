@@ -56,6 +56,7 @@ so run 663 is 6.6.3 and run 1019 is 10.1.9:
 | `nightwing-linux-avx2`, `nightwing-windows-avx2.exe` | AVX2 (x86-64-v3) builds, faster; need a Haswell (2013) or newer Intel CPU or an AMD CPU from 2015 on |
 | `SHA256SUMS` | checksums of every file in the release |
 | `nightwing.js`, `nightwing.wasm`, `nightwing.min.js` | WebAssembly build for Node |
+| `nightwing-st.js`, `nightwing-st.wasm` | WebAssembly build without threads, for browsers and WebViews that have no shared memory |
 
 If an AVX2 binary exits immediately or prints "illegal instruction", use
 the portable build instead.
